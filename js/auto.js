@@ -8,7 +8,7 @@ export const UNTOUCHED = {
   black: 0, white: 255, sat: 0, sharp: 0,
   specks: 0, thick: false,
   outline: 0, outColor: '#ffffff',
-  ht: '', lpi: 35, angle: 22.5, shirt: '#000000', ink: 1, shape: 'round',
+  ht: '', lpi: 40, angle: 22.5, shirt: '#000000', ink: 1, shape: 'round',
 };
 
 const hex = (color) => `#${color.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
@@ -160,6 +160,13 @@ export const RECIPES = {
   lightShirt: {
     change: (s, ground) => ({ bg: s.bg && !(ground && Math.min(...ground) > 175), solid: false, ht: 'full', shirt: '#ffffff', sat: 10, sharp: 30, thick: false, specks: 0 }),
     note: 'Receita foto em camiseta branca: o branco da arte fica vazado.',
+  },
+  pureColor: {
+    change: (s, ground) => {
+      const white = Boolean(ground && Math.min(...ground) > 175);
+      return { bg: s.bg && !(ground && (white || Math.max(...ground) < 80)), solid: false, ht: 'color', shirt: ground && (white || Math.max(...ground) < 80) ? hex(ground) : '#000000', lpi: 40, shape: 'round', angle: 22.5, thick: false, specks: 0 };
+    },
+    note: 'Receita cores puras: pontos de até 7 cores, e a camiseta aparece entre eles.',
   },
   vintage: {
     change: (s) => ({ solid: false, ht: 'full', shirt: s.ht === 'full' ? s.shirt : '#000000', lpi: 18, shape: 'line', angle: 45, sat: -20, thick: false }),

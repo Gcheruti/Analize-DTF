@@ -288,9 +288,11 @@ function cellOf(shape) {
  * Retícula (halftone): troca transparência por pontos sólidos.
  * - fade: só sombras, brilhos e degradês transparentes viram pontos.
  * - full: a arte toda; o que se aproxima da cor `shirt` some, e a camiseta aparece.
+ * - color: como full, mas cada canal vira pontos de cor pura (até 7 cores), que o olho mistura.
+ *   Feito para camiseta preta ou branca.
  * `ink` abaixo de 1 põe menos tinta, acima de 1 põe mais.
  */
-export function halftone(img, { mode = 'fade', dpi = DPI, lpi = 35, angle = 22.5, shirt = [0, 0, 0], ink = 1, shape = 'round' } = {}) {
+export function halftone(img, { mode = 'fade', dpi = DPI, lpi = 40, angle = 22.5, shirt = [0, 0, 0], ink = 1, shape = 'round' } = {}) {
   const cell = cellOf(shape);
   const { data, width, height } = img;
   const period = dpi / lpi;
@@ -298,25 +300,44 @@ export function halftone(img, { mode = 'fade', dpi = DPI, lpi = 35, angle = 22.5
   const ux = (Math.cos(t) / period) * CELL;
   const uy = (Math.sin(t) / period) * CELL;
   const far = Math.max(...shirt.map((c) => Math.max(c, 255 - c)));
+  const dark = Math.max(...shirt) < 64;
+  const light = Math.min(...shirt) > 191;
+  // Quanto a cor se afasta da camiseta. O que é ainda mais escuro que uma camiseta escura,
+  // ou mais claro que uma clara, conta como camiseta: imprimir ali só gastaria tinta.
+  const apart = (v, c) => (dark ? v - c : light ? c - v : Math.abs(v - c));
+  const additive = 0.299 * shirt[0] + 0.587 * shirt[1] + 0.114 * shirt[2] < 128;
+  // Pontos ou furos minúsculos não seguram na impressão.
+  const safe = (tone) => (tone < 0.05 ? 0 : tone > 0.95 ? 1 : tone);
   for (let y = 0, i = 0; y < height; y++) {
     for (let x = 0; x < width; x++, i += 4) {
-      let tone = data[i + 3] / 255;
-      if (!tone) continue;
+      const alpha = data[i + 3] / 255;
+      if (!alpha) continue;
+      const u = Math.floor(x * ux + y * uy) & (CELL - 1);
+      const v = Math.floor(y * ux - x * uy) & (CELL - 1);
+      const limit = cell[v * CELL + u];
+      if (mode === 'color') {
+        // Os três canais usam a mesma célula, então os pontos ficam um sobre o outro.
+        let any = false;
+        for (let c = 0; c < 3; c++) {
+          const s = shirt[c];
+          const tone = additive ? (data[i + c] - s) / (255 - s || 1) : (s - data[i + c]) / (s || 1);
+          const on = safe(Math.max(0, tone) ** (1 / ink) * alpha) > limit;
+          data[i + c] = on === additive ? 255 : 0;
+          any ||= on;
+        }
+        data[i + 3] = any ? 255 : 0;
+        continue;
+      }
+      let tone = alpha;
       if (mode === 'full') {
-        const d =
-          Math.max(Math.abs(data[i] - shirt[0]), Math.abs(data[i + 1] - shirt[1]), Math.abs(data[i + 2] - shirt[2])) / far;
+        const d = Math.max(0, apart(data[i], shirt[0]), apart(data[i + 1], shirt[1]), apart(data[i + 2], shirt[2])) / far;
         if (d > 0) {
           // A tinta fica mais viva para compensar a camiseta entre os pontos.
           for (let c = 0; c < 3; c++) data[i + c] = shirt[c] + (data[i + c] - shirt[c]) / d;
         }
         tone *= Math.min(1, d) ** (1 / ink);
       }
-      // Pontos ou furos minúsculos não seguram na impressão.
-      if (tone < 0.05) tone = 0;
-      else if (tone > 0.95) tone = 1;
-      const u = Math.floor(x * ux + y * uy) & (CELL - 1);
-      const v = Math.floor(y * ux - x * uy) & (CELL - 1);
-      data[i + 3] = tone > cell[v * CELL + u] ? 255 : 0;
+      data[i + 3] = safe(tone) > limit ? 255 : 0;
     }
   }
 }

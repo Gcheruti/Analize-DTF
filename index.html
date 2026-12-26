@@ -94,6 +94,7 @@
             <option value="logo">Logo e texto</option>
             <option value="darkShirt">Foto em camiseta preta</option>
             <option value="lightShirt">Foto em camiseta branca</option>
+            <option value="pureColor">Retícula em cores puras</option>
             <option value="vintage">Vintage, com linhas grandes</option>
             <option value="sticker">Adesivo, com contorno branco</option>
           </select>
@@ -159,8 +160,10 @@
             <option value="">Sem retícula</option>
             <option value="fade">Só em sombras e degradês</option>
             <option value="full">Na arte toda, vazando a cor da camiseta</option>
+            <option value="color">Na arte toda, em pontos de cores puras</option>
           </select>
         </label>
+        <p id="pureHint" class="hint" hidden>Vermelho, verde, azul e as misturas deles em pontos sólidos. Funciona melhor em camiseta preta ou branca.</p>
         <div id="htMore" class="row3" hidden>
           <label>Forma
             <select id="shape"><option value="round">redonda</option><option value="ellipse">elipse</option><option value="line">linha</option><option value="square">quadrada</option></select>
@@ -178,6 +181,7 @@
         <button id="dup" type="button">Duplicar</button>
         <button id="del" type="button">Excluir</button>
       </div>
+      <button id="variant" type="button" class="quiet">Criar outra versão desta arte</button>
       <button id="saveOne" type="button" class="quiet">Baixar só esta arte</button>
     </details>
 

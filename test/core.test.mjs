@@ -146,6 +146,32 @@ test('retícula preserva o sólido e, na arte toda, some com a cor da camiseta',
   assert.ok(black.data.every((v, i) => i % 4 !== 3 || v === 0));
 });
 
+test('camiseta escura: o que é mais escuro que ela não recebe tinta', () => {
+  const black = image(60, 60, () => [0, 0, 0, 255]);
+  c.halftone(black, { mode: 'full', shirt: [19, 23, 35] });
+  assert.ok(black.data.every((v, i) => i % 4 !== 3 || v === 0));
+  const onRed = image(60, 60, () => [0, 0, 0, 255]);
+  c.halftone(onRed, { mode: 'full', shirt: [200, 0, 0] });
+  assert.ok(onRed.data.some((v, i) => i % 4 === 3 && v === 255));
+});
+
+test('retícula em cores puras: só cores cheias, cada canal com a área do seu tom', () => {
+  for (const [shirt, art] of [[[0, 0, 0], [204, 128, 26]], [[255, 255, 255], [51, 128, 230]]]) {
+    const img = image(300, 300, () => [...art, 255]);
+    c.halftone(img, { mode: 'color', shirt });
+    const on = [0, 0, 0];
+    for (let i = 0; i < img.data.length; i += 4) {
+      const inked = img.data[i + 3] === 255;
+      assert.ok(inked || img.data[i + 3] === 0);
+      for (let k = 0; k < 3; k++) {
+        assert.ok(img.data[i + k] === 0 || img.data[i + k] === 255);
+        if (inked && img.data[i + k] !== shirt[k]) on[k]++;
+      }
+    }
+    on.forEach((n, k) => assert.ok(Math.abs(n / 90000 - Math.abs(art[k] - shirt[k]) / 255) < 0.02, `${shirt} ${k}: ${n / 90000}`));
+  }
+});
+
 test('lê o DPI gravado no PNG e no JPG', async () => {
   const blob = await c.encodePng({ width: 2, height: 2, dpi: 72, drawBand: () => new Uint8ClampedArray(16) });
   assert.equal(c.readDpi(new Uint8Array(await blob.arrayBuffer())), 72);

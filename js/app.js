@@ -288,6 +288,9 @@ async function analyzePending() {
   }
 }
 
+/** A arte inteira virou pontos, e a cor da camiseta fica vazada. */
+const vazada = (art) => art.ht === 'full' || art.ht === 'color';
+
 const percent = (v) => (v < 0.01 ? 'menos de 1%' : `${Math.round(v * 100)}%`);
 
 /** Itens da análise: [nível, título, explicação]. Níveis: ok, warn, bad, wait. */
@@ -304,7 +307,7 @@ function checksFor(art) {
         ? ['warn', `${dpi} DPI`, `Pode perder nitidez. Em 300 DPI, esta arte tem ${best}.`]
         : ['bad', `${dpi} DPI`, `Vai sair borrada. Em 300 DPI, esta arte tem ${best}.`],
     ['ok', `${fmt(art.w)} × ${fmt(art.w * art.ratio)} cm impressos`, `Arquivo com ${width} × ${height} pixels, já sem as margens vazias.${art.fileDpi ? ` O DPI gravado nele é ${art.fileDpi}.` : ''}`],
-    art.ht === 'full'
+    vazada(art)
       ? ['ok', 'Fundo vazado pela retícula', 'O que tem a cor da camiseta não será impresso.']
       : asset.flat && !art.bg
       ? ['bad', 'Fundo liso', 'O fundo seria impresso junto. Marque "Remover fundo liso".']
@@ -616,7 +619,8 @@ function drawArtPanel() {
   $('toAll').hidden = state.arts.length < 2;
   $('ht').value = art.ht;
   $('htMore').hidden = !art.ht;
-  $('shirtBox').hidden = $('inkBox').hidden = art.ht !== 'full';
+  $('shirtBox').hidden = $('inkBox').hidden = !vazada(art);
+  $('pureHint').hidden = art.ht !== 'color';
   setIfIdle('lpi', art.lpi);
   setIfIdle('angle', fmt(art.angle));
   $('htShirt').value = art.shirt;
@@ -941,6 +945,22 @@ $('dup').addEventListener('click', () =>
   commit(() => {
     const art = artOf(current());
     setCopies(art, state.pieces.filter((p) => p.art === art.id).length + 1);
+  }),
+);
+$('variant').addEventListener('click', () =>
+  commit(() => {
+    const from = artOf(current());
+    const base = from.name.replace(/ \(versão \d+\)$/, '');
+    let n = 2;
+    while (state.arts.some((a) => a.name === `${base} (versão ${n})`)) n++;
+    const art = { ...structuredClone(from), id: uid(), name: `${base} (versão ${n})` };
+    // A imagem original é a mesma; só os ajustes passam a ser independentes.
+    const { original, blob, flat, opaque } = assets.get(from.id);
+    assets.set(art.id, { original, blob, flat, opaque });
+    process(art);
+    state.arts.push(art);
+    setCopies(art, 1);
+    selected = state.pieces.at(-1).id;
   }),
 );
 $('turn').addEventListener('click', () =>
