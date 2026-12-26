@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <title>Folha DTF</title>
-<meta name="claude:search" content="Editor de folhas para impressão DTF. A pessoa envia artes, tem cada imagem preparada automaticamente e editável, vê uma análise de DPI, transparência e detalhes finos, remove o fundo liso, define tamanho e quantidade, encaixa tudo em folha A4, A3, A1 ou no rolo de filme e aplica retícula e salva em PNG, PSD com camadas, PDF, TIFF, ZIP ou JPG. Tela escura no estilo de editor de imagens, com ferramentas à esquerda, réguas e painéis à direita. Também conhecido como analisador de arte DTF, gang sheet builder ou montador de folha DTF.">
+<meta name="claude:search" content="Editor de folhas para impressão DTF. A pessoa envia artes, tem cada imagem preparada automaticamente e editável, vê uma análise de DPI, transparência e detalhes finos, remove o fundo liso, define tamanho e quantidade, encaixa tudo em folha A4, A3, A1 ou no rolo de filme aplica retícula, desgaste, respiros e outras técnicas, vê a arte em uma camiseta com cor editável e salva em PNG, PSD com camadas, PDF, TIFF, ZIP ou JPG. Tela escura no estilo de editor de imagens, com ferramentas à esquerda, réguas e painéis à direita. Também conhecido como analisador de arte DTF, gang sheet builder ou montador de folha DTF.">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&family=Source+Sans+3:wght@400..700&display=swap">
 <link rel="stylesheet" href="css/site.css">
@@ -24,6 +24,7 @@
   <nav class="strip" aria-label="Ferramentas">
     <button type="button" class="icon" data-do="add" aria-label="Enviar artes" title="Enviar artes"><svg viewBox="0 0 24 24"><path d="M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15 8.5h.01"/></svg></button>
     <button type="button" class="icon" data-do="inspect" data-needs title="Examinar de perto" aria-label="Examinar de perto"><svg viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 5 5"/></svg></button>
+    <button type="button" class="icon" data-do="wearIt" data-needs title="Ver na camiseta" aria-label="Ver na camiseta"><svg viewBox="0 0 24 24"><path d="M8 4 3 7l2 5 2-1v9h10v-9l2 1 2-5-5-3a4 4 0 0 1-8 0z"/></svg></button>
     <button type="button" class="icon" data-do="autoRedo" data-needs title="Preparar automaticamente" aria-label="Preparar automaticamente"><svg viewBox="0 0 24 24"><path d="M4 20 15 9M17 3v4M15 5h4M7 4v4M5 6h4M19 12v4M17 14h4"/></svg></button>
     <hr>
     <button type="button" class="icon" data-do="turn" data-needs title="Girar 90°" aria-label="Girar 90°"><svg viewBox="0 0 24 24"><path d="M19 12a7 7 0 1 1-3-5.7M17 2v5h-5"/></svg></button>
@@ -91,12 +92,23 @@
         <label>Receita
           <select id="recipe">
             <option value="auto">Automática, conforme a imagem</option>
+            <optgroup label="Tipo de arte">
             <option value="logo">Logo e texto</option>
             <option value="darkShirt">Foto em camiseta preta</option>
             <option value="lightShirt">Foto em camiseta branca</option>
-            <option value="pureColor">Retícula em cores puras</option>
-            <option value="vintage">Vintage, com linhas grandes</option>
             <option value="sticker">Adesivo, com contorno branco</option>
+            </optgroup>
+            <optgroup label="Técnica">
+            <option value="knockout">Vazar a cor da camiseta</option>
+            <option value="pureColor">Retícula em cores puras</option>
+            <option value="vintage">Retícula vintage, em linhas</option>
+            <option value="softTouch">Toque leve, com respiros</option>
+            <option value="worn">Estampa desgastada</option>
+            <option value="cracked">Estampa rachada</option>
+            <option value="torn">Foto com borda rasgada</option>
+            <option value="neon">Brilho neon</option>
+            <option value="special">Separar uma cor: glitter, foil, puff</option>
+            </optgroup>
           </select>
         </label>
         <div class="row2">
@@ -106,7 +118,10 @@
         <button id="toAll" type="button">Usar estes ajustes em todas as artes</button>
       </div>
       <ul id="checks" aria-label="Análise da arte"></ul>
-      <button id="inspect" type="button">Examinar de perto</button>
+      <div class="row2">
+        <button id="wearIt" type="button" class="main">Ver na camiseta</button>
+        <button id="inspect" type="button">Examinar de perto</button>
+      </div>
       <div class="row3">
         <label>Largura (cm)<input id="artW" inputmode="decimal" autocomplete="off"></label>
         <label>Altura (cm)<input id="artH" inputmode="decimal" autocomplete="off"></label>
@@ -124,6 +139,20 @@
         <label>Apagar pontos soltos de até <output for="specks"></output><input id="specks" type="range" min="0" max="3" step="0.1" data-unit=" mm"></label>
       </details>
       <details class="group">
+        <summary>Vazar ou separar uma cor</summary>
+        <label>O que fazer
+          <select id="knock">
+            <option value="">Nada</option>
+            <option value="drop">Tirar a cor, e a camiseta aparece</option>
+            <option value="keep">Deixar só esta cor, para outro filme</option>
+          </select>
+        </label>
+        <div id="knockMore" hidden>
+          <label>Cor<input id="knockColor" type="color"></label>
+          <label>Tolerância <output for="knockTol"></output><input id="knockTol" type="range" min="4" max="160"></label>
+        </div>
+      </details>
+      <details class="group">
         <summary>Cor e nitidez</summary>
         <label>Preto em <output for="black"></output><input id="black" type="range" min="0" max="120"></label>
         <label>Branco em <output for="white"></output><input id="white" type="range" min="135" max="255"></label>
@@ -135,6 +164,35 @@
         <label class="check"><input id="thick" type="checkbox"> Reforçar traços finos demais</label>
         <label>Contorno <output for="outline"></output><input id="outline" type="range" min="0" max="8" step="0.1" data-unit=" mm"></label>
         <label>Cor do contorno<input id="outColor" type="color"></label>
+        <label>Brilho em volta <output for="glow"></output><input id="glow" type="range" min="0" max="25" step="0.5" data-unit=" mm"></label>
+        <label>Cor do brilho<input id="glowColor" type="color"></label>
+      </details>
+      <details class="group">
+        <summary>Moldura e desgaste</summary>
+        <label>Moldura
+          <select id="frame"><option value="">sem moldura</option><option value="rounded">cantos redondos</option><option value="ellipse">oval</option></select>
+        </label>
+        <label>Borda rasgada <output for="rough"></output><input id="rough" type="range" min="0" max="30" step="0.5" data-unit=" mm"></label>
+        <label>Desgaste <output for="wear"></output><input id="wear" type="range" min="0" max="60" data-unit="%"></label>
+        <div id="wearMore" class="row2" hidden>
+          <label>Tipo
+            <select id="wearKind"><option value="grain">manchado</option><option value="scratch">riscado</option><option value="crack">rachado</option></select>
+          </label>
+          <label>Tamanho
+            <select id="wearSize"><option value="0.6">fino</option><option value="1">médio</option><option value="2">grande</option></select>
+          </label>
+        </div>
+      </details>
+      <details class="group">
+        <summary>Respiros (toque leve)</summary>
+        <label>Abrir a tinta em
+          <select id="vent"><option value="">não abrir</option><option value="line">linhas</option><option value="hole">furos</option></select>
+        </label>
+        <div id="ventMore" hidden>
+          <label>Área sem tinta <output for="ventOpen"></output><input id="ventOpen" type="range" min="5" max="60" data-unit="%"></label>
+          <label>Distância entre eles <output for="ventGap"></output><input id="ventGap" type="range" min="0.6" max="6" step="0.1" data-unit=" mm"></label>
+          <label>Ângulo <output for="ventAngle"></output><input id="ventAngle" type="range" min="0" max="180" step="5" data-unit="°"></label>
+        </div>
       </details>
       <details class="group">
         <summary>Semitransparência</summary>
@@ -166,7 +224,7 @@
         <p id="pureHint" class="hint" hidden>Vermelho, verde, azul e as misturas deles em pontos sólidos. Funciona melhor em camiseta preta ou branca.</p>
         <div id="htMore" class="row3" hidden>
           <label>Forma
-            <select id="shape"><option value="round">redonda</option><option value="ellipse">elipse</option><option value="line">linha</option><option value="square">quadrada</option></select>
+            <select id="shape"><option value="round">redonda</option><option value="ellipse">elipse</option><option value="line">linha</option><option value="square">quadrada</option><option value="grain">irregular</option></select>
           </label>
           <label>Pontos (LPI)<input id="lpi" inputmode="numeric" autocomplete="off"></label>
           <label>Ângulo (°)<input id="angle" inputmode="decimal" autocomplete="off"></label>
@@ -254,6 +312,57 @@
     <button type="button" data-zoom="8">800%</button>
     <button type="button" data-zoom="32">3200%</button>
     <p id="lensPixel" role="status"></p>
+  </div>
+</dialog>
+<dialog id="tee" aria-labelledby="teeTitle">
+  <div class="lensbar">
+    <h2 id="teeTitle"></h2>
+    <button id="teeSave" type="button">Salvar foto</button>
+    <button id="teeClose" type="button">Fechar</button>
+  </div>
+  <div class="lensbar tight" role="group" aria-label="Cor da camiseta">
+    <button type="button" class="dye" data-tee="#ffffff" style="--dye:#ffffff" title="Branca" aria-label="Camiseta branca"></button>
+    <button type="button" class="dye" data-tee="#141414" style="--dye:#141414" title="Preta" aria-label="Camiseta preta"></button>
+    <button type="button" class="dye" data-tee="#8a8d91" style="--dye:#8a8d91" title="Cinza" aria-label="Camiseta cinza"></button>
+    <button type="button" class="dye" data-tee="#1b2a4a" style="--dye:#1b2a4a" title="Azul-marinho" aria-label="Camiseta azul-marinho"></button>
+    <button type="button" class="dye" data-tee="#1f5fc4" style="--dye:#1f5fc4" title="Azul" aria-label="Camiseta azul"></button>
+    <button type="button" class="dye" data-tee="#c4161c" style="--dye:#c4161c" title="Vermelha" aria-label="Camiseta vermelha"></button>
+    <button type="button" class="dye" data-tee="#f2c11d" style="--dye:#f2c11d" title="Amarela" aria-label="Camiseta amarela"></button>
+    <button type="button" class="dye" data-tee="#1e7a44" style="--dye:#1e7a44" title="Verde" aria-label="Camiseta verde"></button>
+    <button type="button" class="dye" data-tee="#e88aa8" style="--dye:#e88aa8" title="Rosa" aria-label="Camiseta rosa"></button>
+    <label class="other">Outra cor<input id="teeColor" type="color"></label>
+    <button id="teeMatch" type="button" hidden>Vazar esta cor na arte</button>
+  </div>
+  <div class="stage wall"><canvas id="teeCanvas" tabindex="0" aria-label="Arte na camiseta. Arraste ou use as setas para mover."></canvas></div>
+  <div class="lensbar tight teeBar">
+    <label>Camiseta
+      <select id="teeSize"><option value="kids">infantil</option><option>P</option><option>M</option><option>G</option><option>GG</option><option>XG</option></select>
+    </label>
+    <button id="teeCenter" type="button">Centralizar</button>
+    <label class="wide">Largura da arte<input id="teeW" type="range" min="3" max="45" step="0.5"><output id="teeWText" for="teeW"></output></label>
+    <label class="wide">Receita
+      <select id="teeRecipe">
+            <option value="auto">Automática, conforme a imagem</option>
+            <optgroup label="Tipo de arte">
+            <option value="logo">Logo e texto</option>
+            <option value="darkShirt">Foto em camiseta preta</option>
+            <option value="lightShirt">Foto em camiseta branca</option>
+            <option value="sticker">Adesivo, com contorno branco</option>
+            </optgroup>
+            <optgroup label="Técnica">
+            <option value="knockout">Vazar a cor da camiseta</option>
+            <option value="pureColor">Retícula em cores puras</option>
+            <option value="vintage">Retícula vintage, em linhas</option>
+            <option value="softTouch">Toque leve, com respiros</option>
+            <option value="worn">Estampa desgastada</option>
+            <option value="cracked">Estampa rachada</option>
+            <option value="torn">Foto com borda rasgada</option>
+            <option value="neon">Brilho neon</option>
+            <option value="special">Separar uma cor: glitter, foil, puff</option>
+            </optgroup>
+      </select>
+    </label>
+    <p id="teeNote" role="status"></p>
   </div>
 </dialog>
 <dialog id="out" class="small" aria-labelledby="outTitle">

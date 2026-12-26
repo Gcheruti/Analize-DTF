@@ -85,3 +85,14 @@ test('foto em camiseta preta: tira fundo branco, mas deixa o preto para a retíc
   assert.equal(run(0).settings.bg, false);
   assert.doesNotMatch(run(0).done.join(), /Fundo liso/);
 });
+
+test('cada receita usa só ajustes que existem', () => {
+  const base = suggest(image((d) => (d < 40 ? [200, 30, 0, 255] : [255, 255, 255, 255])));
+  assert.deepEqual(base.main, [200, 30, 0]);
+  for (const name of Object.keys(RECIPES)) {
+    const { settings, done } = applyRecipe(name, base);
+    assert.deepEqual(Object.keys(settings).sort(), Object.keys(UNTOUCHED).sort(), name);
+    assert.ok(Object.values(settings).every((v) => v !== undefined), name);
+    if (name !== 'auto') assert.ok(done.length, name);
+  }
+});

@@ -1,5 +1,5 @@
 // Preparo automático: olha a imagem e escolhe os ajustes. Tudo continua editável.
-import { SEMI, analyze, borderColor, countSpecks, removeFlatBackground, removeSpecks } from './core.js';
+import { SEMI, analyze, borderColor, countSpecks, mainColor, removeFlatBackground, removeSpecks } from './core.js';
 
 /** Ajustes neutros: a arte como foi enviada. */
 export const UNTOUCHED = {
@@ -9,6 +9,10 @@ export const UNTOUCHED = {
   specks: 0, thick: false,
   outline: 0, outColor: '#ffffff',
   ht: '', lpi: 40, angle: 22.5, shirt: '#000000', ink: 1, shape: 'round',
+  knock: '', knockColor: '#000000', knockTol: 40,
+  glow: 0, glowColor: '#ffffff',
+  frame: '', rough: 0, wear: 0, wearKind: 'grain', wearSize: 1,
+  vent: '', ventOpen: 25, ventGap: 1.2, ventAngle: 75,
 };
 
 const hex = (color) => `#${color.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
@@ -86,7 +90,8 @@ function tuneColor(img, settings, done, blackPoint = true) {
 /**
  * Escolhe os ajustes para uma imagem. Altera os pixels recebidos, então passe uma cópia.
  * `ppmm` é quantos pixels a arte terá por milímetro impresso, e `fine`, o traço mínimo em mm.
- * Devolve { settings, done, ground }: `done` explica cada decisão e `ground` é a cor da borda.
+ * Devolve { settings, done, ground, main }: `done` explica cada decisão, `ground` é a cor da borda
+ * e `main`, a cor que mais aparece na arte.
  */
 export function suggest(img, { ppmm = 11.8, fine = 0.5 } = {}) {
   const settings = { ...UNTOUCHED };
@@ -103,7 +108,7 @@ export function suggest(img, { ppmm = 11.8, fine = 0.5 } = {}) {
         Object.assign(settings, { ht: 'full', shirt: hex(border.color) });
         done.push('Fundo escuro com brilho virou retícula, para camiseta da mesma cor.');
         tuneColor(img, settings, done, false);
-        return { settings, done, ground: border.color };
+        return { settings, done, ground: border.color, main: mainColor(img, border.color) };
       }
       Object.assign(settings, { bg: true, tol });
       done.push(noise > 6 ? 'Fundo liso removido, com tolerância maior por causa do ruído do arquivo.' : 'Fundo liso removido.');
@@ -143,7 +148,7 @@ export function suggest(img, { ppmm = 11.8, fine = 0.5 } = {}) {
     settings.cut = strong / count > 0.6 ? 90 : 128;
     done.push('Pequenas áreas semitransparentes foram limpas.');
   }
-  return { settings, done, ground: border?.color ?? null };
+  return { settings, done, ground: border?.color ?? null, main: mainColor(img) };
 }
 
 /** Pontos de partida para tipos de trabalho. Partem do automático e mudam só o que importa. */
@@ -168,6 +173,34 @@ export const RECIPES = {
     },
     note: 'Receita cores puras: pontos de até 7 cores, e a camiseta aparece entre eles.',
   },
+  knockout: {
+    change: (s, ground) => ({ bg: false, solid: true, mode: 'medium', ht: '', knock: 'drop', knockColor: hex(ground ?? [0, 0, 0]), knockTol: Math.max(40, s.tol) }),
+    note: 'Técnica cor vazada: a cor da camiseta sai da arte e o tecido aparece no lugar.',
+  },
+  softTouch: {
+    change: () => ({ vent: 'line', ventOpen: 25, ventGap: 1.2, ventAngle: 75 }),
+    note: 'Técnica toque leve: linhas finas sem tinta deixam a estampa mais flexível.',
+  },
+  worn: {
+    change: () => ({ wear: 22, wearKind: 'grain', wearSize: 1, thick: false }),
+    note: 'Técnica desgastada: falhas na tinta, com borda seca.',
+  },
+  cracked: {
+    change: () => ({ wear: 14, wearKind: 'crack', wearSize: 1, sat: -15, thick: false }),
+    note: 'Técnica rachada: rachaduras de estampa antiga.',
+  },
+  torn: {
+    change: () => ({ bg: false, solid: false, ht: '', rough: 9, wear: 6, wearKind: 'grain', thick: false }),
+    note: 'Técnica borda rasgada: tira o aspecto de retângulo colado da foto.',
+  },
+  neon: {
+    change: (s, ground, main) => ({ bg: Boolean(ground) || s.bg, tol: Math.max(24, s.tol), glow: 9, glowColor: hex(main ?? [255, 255, 255]), ht: 'fade', solid: false, lpi: 40, shape: 'round' }),
+    note: 'Técnica brilho neon: a luz em volta some em pontos sólidos.',
+  },
+  special: {
+    change: (s, ground, main) => ({ solid: true, mode: 'medium', ht: '', knock: 'keep', knockColor: hex(main ?? [255, 255, 255]), knockTol: 60 }),
+    note: 'Técnica filme especial: ficou só uma cor, para imprimir em glitter, foil ou puff. Confira a cor em "Vazar ou separar uma cor".',
+  },
   vintage: {
     change: (s) => ({ solid: false, ht: 'full', shirt: s.ht === 'full' ? s.shirt : '#000000', lpi: 18, shape: 'line', angle: 45, sat: -20, thick: false }),
     note: 'Receita vintage: retícula em linhas grandes.',
@@ -178,10 +211,10 @@ export const RECIPES = {
   },
 };
 
-export function applyRecipe(name, { settings, done, ground }) {
+export function applyRecipe(name, { settings, done, ground, main }) {
   const { change, note } = RECIPES[name];
   if (!note) return { settings, done };
-  const next = { ...settings, ...change(settings, ground) };
+  const next = { ...settings, ...change(settings, ground, main) };
   // Mantém só as explicações que ainda valem depois da receita.
   const still = done.filter((d) => (next.bg && /^Fundo liso/.test(d)) || /já tem/.test(d));
   return { settings: next, done: [note, ...still] };

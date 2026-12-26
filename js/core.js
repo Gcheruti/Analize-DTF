@@ -1,5 +1,6 @@
 // Funções puras do editor: medidas, encaixe, remoção de fundo e PNG.
 // Não usam a página, então rodam no navegador, em um worker ou no Node.
+import { TEXTURE_SIDE, texture } from './finish.js';
 
 export const DPI = 300;
 export const cmToPx = (cm, dpi = DPI) => Math.round((cm / 2.54) * dpi);
@@ -293,7 +294,9 @@ function cellOf(shape) {
  * `ink` abaixo de 1 põe menos tinta, acima de 1 põe mais.
  */
 export function halftone(img, { mode = 'fade', dpi = DPI, lpi = 40, angle = 22.5, shirt = [0, 0, 0], ink = 1, shape = 'round' } = {}) {
-  const cell = cellOf(shape);
+  const grain = shape === 'grain' ? texture('dots') : null;
+  const cell = grain ? null : cellOf(shape);
+  const speed = (8 * lpi) / dpi; // o ladrilho tem um grão a cada 8 pixels
   const { data, width, height } = img;
   const period = dpi / lpi;
   const t = (angle * Math.PI) / 180;
@@ -314,7 +317,7 @@ export function halftone(img, { mode = 'fade', dpi = DPI, lpi = 40, angle = 22.5
       if (!alpha) continue;
       const u = Math.floor(x * ux + y * uy) & (CELL - 1);
       const v = Math.floor(y * ux - x * uy) & (CELL - 1);
-      const limit = cell[v * CELL + u];
+      const limit = grain ? grain[((y * speed) & (TEXTURE_SIDE - 1)) * TEXTURE_SIDE + ((x * speed) & (TEXTURE_SIDE - 1))] : cell[v * CELL + u];
       if (mode === 'color') {
         // Os três canais usam a mesma célula, então os pontos ficam um sobre o outro.
         let any = false;
@@ -571,6 +574,47 @@ export function addOutline({ data, width, height }, size, color) {
     for (let c = 0; c < 3; c++) data[i + c] = (data[i + c] * a + color[c] * under * (1 - a)) / out;
     data[i + 3] = out * 255;
   }
+}
+
+/**
+ * Trabalha com uma cor da arte. 'drop' tira essa cor, para a camiseta aparecer no lugar.
+ * 'keep' deixa só ela, para levar a outro filme, como glitter, foil ou puff.
+ */
+export function pickColor({ data }, { mode, color, tolerance }) {
+  for (let i = 0; i < data.length; i += 4) {
+    const near = Math.max(Math.abs(data[i] - color[0]), Math.abs(data[i + 1] - color[1]), Math.abs(data[i + 2] - color[2])) <= tolerance;
+    if (near === (mode === 'drop')) data[i + 3] = 0;
+  }
+}
+
+/** Brilho em volta da arte, que some aos poucos até `size` pixels. */
+export function addGlow({ data, width, height }, size, color) {
+  const far = exactDistance((p) => data[p * 4 + 3] >= 128, width, height);
+  for (let p = 0, i = 0; p < far.length; p++, i += 4) {
+    if (far[p] > size) continue;
+    const under = Math.max(0.01, 0.95 * (1 - far[p] / size) ** 1.4);
+    const a = data[i + 3] / 255;
+    const out = a + under * (1 - a);
+    for (let c = 0; c < 3; c++) data[i + c] = (data[i + c] * a + color[c] * under * (1 - a)) / out;
+    data[i + 3] = out * 255;
+  }
+}
+
+/** A cor que mais aparece na arte, sem contar a do fundo. */
+export function mainColor({ data }, skip = null) {
+  const seen = new Map();
+  const step = Math.max(1, Math.floor(data.length / 4 / 100000)) * 4;
+  for (let i = 0; i < data.length; i += step) {
+    if (data[i + 3] < 128) continue;
+    if (skip && Math.max(...skip.map((c, k) => Math.abs(data[i + k] - c))) < 48) continue;
+    const key = ((data[i] >> 5) << 6) | ((data[i + 1] >> 5) << 3) | (data[i + 2] >> 5);
+    const sum = seen.get(key) ?? [0, 0, 0, 0];
+    for (let k = 0; k < 3; k++) sum[k] += data[i + k];
+    sum[3]++;
+    seen.set(key, sum);
+  }
+  const best = [...seen.values()].sort((a, b) => b[3] - a[3])[0];
+  return best ? best.slice(0, 3).map((v) => Math.round(v / best[3])) : null;
 }
 
 export const SEMI = 1;

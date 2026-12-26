@@ -5,6 +5,8 @@ Editor de folhas para impressão DTF que roda inteiro no navegador. As imagens n
 - `index.html`, `css/`, `js/`: o site. São arquivos estáticos, sem etapa de build.
 - `js/core.js`: análise da arte, medidas, encaixe, remoção de fundo e geração do PNG.
 - `js/auto.js`: preparo automático, que escolhe os ajustes conforme a imagem.
+- `js/finish.js`: técnicas de acabamento (moldura, borda rasgada, desgaste e respiros).
+- `js/tee.js`: a arte sobre a camiseta. As imagens de `img/` foram geradas para este projeto, em um modelo 3D próprio.
 - `js/formats.js`: arquivos de saída (PSD, PDF, TIFF, ZIP, JPG).
 - `js/app.js`: a tela. `js/analyze-worker.js`: roda a análise fora da tela principal. `js/lens.js`: a arte de perto, com problemas marcados. `js/store.js`: gravação local. `js/samples.js`: artes de exemplo.
 

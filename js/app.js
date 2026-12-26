@@ -1,8 +1,10 @@
 import * as core from './core.js';
 import { UNTOUCHED, applyRecipe } from './auto.js';
+import { finish, hasFinish } from './finish.js';
 import * as formats from './formats.js';
 import { openLens, setProblems } from './lens.js';
 import { samples } from './samples.js';
+import { openTee, refreshTee, teePicture } from './tee.js';
 import { loadProject, saveProject } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -15,7 +17,7 @@ const fmt = (n, digits = 1) => n.toLocaleString('pt-BR', { maximumFractionDigits
 // `state` é JSON puro, o que torna desfazer e salvar simples.
 // Os pixels ficam em `assets`, por id de arte.
 // `sheetH` nulo é rolo: o comprimento acompanha as artes.
-let state = { sheetW: 57, sheetH: null, gap: 0.5, fine: 0.5, mark: '#0057ff', rotate: true, auto: true, prepare: true, samples: false, arts: [], pieces: [] };
+let state = { sheetW: 57, sheetH: null, gap: 0.5, fine: 0.5, mark: '#0057ff', rotate: true, auto: true, prepare: true, tee: { color: '#141414', size: 'M' }, samples: false, arts: [], pieces: [] };
 const assets = new Map();
 let selected = null; // id da peça
 let zoom = 1;
@@ -59,11 +61,17 @@ function toCanvas(source, w, h) {
 const settingsKey = (a) =>
   JSON.stringify([
     a.bg, a.tol, a.holes, a.solid, a.cut, a.mode, a.black, a.white, a.sat, a.sharp, a.specks, a.thick, a.outline, a.outColor,
-    a.specks || a.thick || a.outline ? [a.s, state.fine] : 0,
+    a.knock && [a.knock, a.knockColor, a.knockTol], a.glow && [a.glow, a.glowColor],
+    a.specks || a.thick || a.outline || a.glow ? [a.s, state.fine] : 0,
   ]);
 
-/** A retícula depende também do tamanho impresso, porque o ponto tem medida física. */
-const finalKey = (a) => settingsKey(a) + (a.ht ? JSON.stringify([a.ht, a.lpi, a.angle, a.shirt, a.ink, a.shape, a.w]) : '');
+/** Retícula e acabamentos têm medida física, então dependem também do tamanho impresso. */
+const isTextured = (a) => Boolean(a.ht) || hasFinish(a);
+const finalKey = (a) =>
+  settingsKey(a) +
+  (isTextured(a)
+    ? JSON.stringify([a.ht, a.lpi, a.angle, a.shirt, a.ink, a.shape, a.w, a.frame, a.rough, a.wear, a.wearKind, a.wearSize, a.vent, a.ventOpen, a.ventGap, a.ventAngle])
+    : '');
 
 /** Recalcula a arte a partir do original, conforme os ajustes dela. */
 function process(art) {
@@ -71,7 +79,7 @@ function process(art) {
   if (asset.key !== settingsKey(art)) correct(art, asset);
   if (asset.finalKey === finalKey(art)) return;
   const { base } = asset;
-  asset.work = art.ht ? applyHalftone(art, base) : base;
+  asset.work = isTextured(art) ? applyTexture(art, base) : base;
   asset.finalKey = finalKey(art);
   const { width, height } = asset.work;
   const s = Math.min(1, 900 / Math.max(width, height));
@@ -96,18 +104,20 @@ function correct(art, asset) {
   const img = pixels(asset.original);
   const mm = art.s / 10;
   if (art.bg) core.removeFlatBackground(img, { tolerance: art.tol, holes: art.holes });
+  if (art.knock) core.pickColor(img, { mode: art.knock, color: rgb(art.knockColor), tolerance: art.knockTol });
   core.adjustColor(img, art);
   if (art.solid) core.cleanAlpha(img, { mode: art.mode, cut: art.cut });
   if (art.specks) core.removeSpecks(img, art.specks * mm);
   const box = core.visibleBox(img);
   let crop = box ?? { x: 0, y: 0, w: width, h: height };
   let base;
-  if (box && (art.thick || art.outline)) {
-    const pad = Math.ceil(art.outline * mm + (art.thick ? state.fine * mm : 0)) + 1;
+  if (box && (art.thick || art.outline || art.glow)) {
+    const pad = Math.ceil((art.outline + art.glow) * mm + (art.thick ? state.fine * mm : 0)) + 1;
     crop = { x: crop.x - pad, y: crop.y - pad, w: crop.w + 2 * pad, h: crop.h + 2 * pad };
     const wide = pixels(cropTo(img, crop));
     if (art.thick) core.thickenFine(wide, state.fine * mm);
     if (art.outline) core.addOutline(wide, art.outline * mm, rgb(art.outColor));
+    if (art.glow) core.addGlow(wide, art.glow * mm, rgb(art.glowColor));
     const tight = core.visibleBox(wide);
     base = cropTo(wide, tight);
     crop = { x: crop.x + tight.x, y: crop.y + tight.y, w: tight.w, h: tight.h };
@@ -115,17 +125,19 @@ function correct(art, asset) {
   Object.assign(asset, { key: settingsKey(art), finalKey: null, base, crop, blank: !box, report: null });
 }
 
-/** Leva a arte para 300 DPI no tamanho impresso e só então aplica os pontos. */
-function applyHalftone(art, base) {
+/** Leva a arte para 300 DPI no tamanho impresso e só então aplica acabamentos e pontos. */
+function applyTexture(art, base) {
   const full = core.cmToPx(art.w);
   const s = Math.min(1, Math.sqrt(MAX_PIXELS / (full * full * art.ratio)));
   const w = Math.max(1, Math.floor(full * s));
   const canvas = toCanvas(base, w, Math.max(1, Math.round(w * art.ratio)));
   const g = canvas.getContext('2d');
   const img = g.getImageData(0, 0, canvas.width, canvas.height);
-  core.halftone(img, {
+  const dpi = (w * 2.54) / art.w;
+  if (hasFinish(art)) finish(img, { ...art, dpi });
+  if (art.ht) core.halftone(img, {
     mode: art.ht,
-    dpi: (w * 2.54) / art.w,
+    dpi,
     lpi: art.lpi,
     angle: art.angle,
     shirt: rgb(art.shirt),
@@ -150,10 +162,10 @@ function retouch(art, change) {
   process(art);
 }
 
-/** Muda a largura impressa. O contorno mantém a medida em mm, sem crescer junto. */
+/** Muda a largura impressa. O contorno e o brilho mantêm a medida em mm, sem crescer junto. */
 function resize(art, w) {
   const asset = assets.get(art.id);
-  const edge = (2 * art.outline) / 10;
+  const edge = (2 * (art.outline + art.glow)) / 10;
   const drawing = asset.base.width - edge * art.s;
   art.s = drawing / Math.max(0.2, w - edge);
   if (asset.key !== settingsKey(art)) correct(art, asset);
@@ -432,6 +444,7 @@ function draw() {
   drawSheet();
   drawArts();
   drawArtPanel();
+  refreshTee();
   setIfIdle('sheetW', fmt(state.sheetW));
   setIfIdle('sheetH', state.sheetH ? fmt(state.sheetH) : '');
   $('preset').value = presetOf();
@@ -578,6 +591,8 @@ function drawArts() {
   );
 }
 
+const SLIDERS = ['specks', 'black', 'white', 'sat', 'sharp', 'outline', 'knockTol', 'glow', 'rough', 'wear', 'ventOpen', 'ventGap', 'ventAngle'];
+const CHOICES = ['knock', 'knockColor', 'glowColor', 'frame', 'wearKind', 'wearSize', 'vent'];
 const showValue = (el) => {
   document.querySelector(`output[for="${el.id}"]`).textContent = `${fmt(Number(el.value))}${el.dataset.unit ?? ''}`;
 };
@@ -600,18 +615,25 @@ function drawArtPanel() {
   $('solidMore').hidden = !art.solid;
   $('cut').value = art.cut ?? 128;
   $('mode').value = art.mode ?? 'medium';
-  for (const id of ['specks', 'black', 'white', 'sat', 'sharp', 'outline']) {
+  for (const id of SLIDERS) {
     $(id).value = art[id];
     showValue($(id));
   }
+  for (const id of CHOICES) $(id).value = art[id];
+  $('knockMore').hidden = !art.knock;
+  $('wearMore').hidden = !art.wear;
+  $('ventMore').hidden = !art.vent;
   $('thick').checked = art.thick;
   $('outColor').value = art.outColor;
   $('shape').value = art.shape;
   $('recipe').value = art.recipe ?? 'auto';
   const used = [
     art.bg || art.specks,
+    art.knock,
     art.black || art.white < 255 || art.sat || art.sharp,
-    art.thick || art.outline,
+    art.thick || art.outline || art.glow,
+    art.frame || art.rough || art.wear,
+    art.vent,
     art.solid,
     art.ht,
   ];
@@ -693,6 +715,29 @@ $('markColor').addEventListener('change', () => {
   setProblems(problemLayers());
   saveSoon();
 });
+
+/* ---------- camiseta ---------- */
+
+const selectedArt = () => (current() ? artOf(current()) : null);
+const teeApi = {
+  art: selectedArt,
+  look: () => state.tee,
+  work: (art) => assets.get(art.id).work,
+  key: (art) => `${art.id}|${assets.get(art.id).finalKey}`,
+  setLook: (change) => commit(() => Object.assign(state.tee, change)),
+  setWidth: (w) => commit(() => resize(selectedArt(), w)),
+  place: (at) => commit(() => (selectedArt().tee = at)),
+  applyRecipe: useRecipe,
+  // A cor que a retícula ou a cor vazada tiram pode seguir a da camiseta mostrada.
+  canMatch: (art, color) => (vazada(art) && art.shirt !== color) || (art.knock === 'drop' && art.knockColor !== color),
+  match: (color) =>
+    commit(() => {
+      const art = selectedArt();
+      retouch(art, { ...(vazada(art) && { shirt: color }), ...(art.knock === 'drop' && { knockColor: color }), tuned: true });
+    }),
+};
+$('wearIt').addEventListener('click', () => openTee(teeApi));
+$('teeSave').addEventListener('click', async () => deliver(await teePicture(), `${selectedArt().name.replace(/[\\/:*?"<>|]/g, '-')}-camiseta.jpg`));
 
 /* ---------- arrastar e teclado ---------- */
 
@@ -891,10 +936,11 @@ tweak('bgOn', (el) => ({ bg: el.checked }));
 tweak('bgTol', (el) => ({ tol: Number(el.value) }));
 tweak('bgHoles', (el) => ({ holes: el.checked }));
 tweak('solid', (el) => ({ solid: el.checked }));
-for (const id of ['specks', 'black', 'white', 'sat', 'sharp', 'outline']) {
+for (const id of SLIDERS) {
   tweak(id, (el) => ({ [id]: Number(el.value) }));
   $(id).addEventListener('input', () => showValue($(id)));
 }
+for (const id of CHOICES) tweak(id, (el) => ({ [id]: id === 'wearSize' ? Number(el.value) : el.value }));
 tweak('thick', (el) => ({ thick: el.checked }));
 tweak('outColor', (el) => ({ outColor: el.value }));
 tweak('shape', (el) => ({ shape: el.value }));
@@ -912,16 +958,16 @@ $('fit300').addEventListener('click', () =>
 
 $('rotate').addEventListener('change', () => commit(() => (state.rotate = $('rotate').checked)));
 $('autoOn').addEventListener('change', () => commit(() => (state.prepare = $('autoOn').checked)));
-$('autoRedo').addEventListener('click', async () => {
+async function useRecipe(recipe) {
   const { id, s: scale } = artOf(current());
-  const recipe = $('recipe').value;
   $('autoRedo').disabled = true;
   $('usage').textContent = 'Aplicando…';
   const prep = applyRecipe(recipe, await prepare(assets.get(id).original, scale));
   $('autoRedo').disabled = false;
   const art = state.arts.find((a) => a.id === id);
   if (art) commit(() => retouch(art, { ...prep.settings, done: prep.done, recipe, tuned: false }));
-});
+}
+$('autoRedo').addEventListener('click', () => useRecipe($('recipe').value));
 $('toAll').addEventListener('click', () => {
   const { id } = artOf(current());
   $('usage').textContent = 'Aplicando…';
@@ -1021,7 +1067,7 @@ function sheetInPixels() {
     return {
       name: art.name,
       img: work,
-      crisp: exact || Boolean(art.ht),
+      crisp: exact || isTextured(art),
       x: Math.round(box.x * ppcm),
       y: Math.round(box.y * ppcm),
       w,
