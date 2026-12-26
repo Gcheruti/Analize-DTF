@@ -14,22 +14,55 @@ export const footprint = (art, rot) => {
 };
 
 /**
- * Encaixe em rolo ("skyline"): cada peça vai para a posição que termina mais
- * perto do início do rolo. `items` = [{ id, w, h }] em cm.
+ * Encaixa peças em um rolo de largura `sheetW`, gastando o menor comprimento que achar.
+ * `items` = [{ id, w, h }] em cm. Testa várias ordens e giros e fica com a melhor;
+ * o sorteio tem semente fixa, então a mesma folha sai sempre igual.
  * Devolve posições por id e os ids que não cabem na largura.
  */
 export function pack(items, sheetW, gap, allowRotate = true) {
+  // Girar uma peça quadrada não economiza nada.
+  const turnsOf = (it) => (allowRotate && Math.abs(it.w - it.h) > 0.02 * it.w ? [0, 90] : [0]);
+  const long = (it) => Math.max(it.w, it.h);
+  const bySize = [...items].sort((a, b) => long(b) - long(a) || b.w * b.h - a.w * a.h);
+  const byHeight = [...items].sort((a, b) => b.h - a.h || b.w - a.w);
+  const byArea = [...items].sort((a, b) => b.w * b.h - a.w * a.h);
+  let best = null;
+  const attempt = (order, turns) => {
+    const r = packOnce(order, sheetW, gap, turns);
+    if (!best || r.tooBig.length < best.tooBig.length || (r.tooBig.length === best.tooBig.length && r.length < best.length - EPS)) best = r;
+  };
+  for (const order of [bySize, byHeight, byArea]) attempt(order, turnsOf);
+
+  let seed = 12345;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const usable = sheetW - 2 * gap;
+  const rounds = items.length < 2 ? 0 : Math.min(150, Math.floor(20000 / items.length ** 2));
+  for (let k = 0; k < rounds; k++) {
+    const weight = new Map(items.map((it) => [it.id, long(it) * (0.6 + random() * 0.8)]));
+    const turn = new Map(
+      items.map((it) => {
+        if (turnsOf(it).length < 2 || random() < 0.4) return [it.id, turnsOf(it)];
+        const rot = random() < 0.5 ? 0 : 90;
+        // Só fixa um giro que caiba na largura.
+        return [it.id, (rot ? it.h : it.w) <= usable + EPS ? [rot] : turnsOf(it)];
+      }),
+    );
+    attempt([...items].sort((a, b) => weight.get(b.id) - weight.get(a.id)), (it) => turn.get(it.id));
+  }
+  return { placed: best.placed, tooBig: best.tooBig };
+}
+
+/** Uma tentativa ("skyline"): cada peça vai para onde termina mais perto do início do rolo. */
+function packOnce(order, sheetW, gap, turns) {
   const usable = sheetW - gap; // cada peça leva um espaço à direita e embaixo
   let sky = [{ x: 0, y: 0, w: usable }];
+  let length = 0;
   const placed = new Map();
   const tooBig = [];
-  const order = [...items].sort(
-    (a, b) => Math.max(b.w, b.h) - Math.max(a.w, a.h) || b.w * b.h - a.w * a.h,
-  );
 
   for (const it of order) {
     let best = null;
-    for (const rot of allowRotate ? [0, 90] : [0]) {
+    for (const rot of turns(it)) {
       const w = (rot ? it.h : it.w) + gap;
       const h = (rot ? it.w : it.h) + gap;
       for (let i = 0; i < sky.length; i++) {
@@ -46,9 +79,10 @@ export function pack(items, sheetW, gap, allowRotate = true) {
       continue;
     }
     placed.set(it.id, { x: best.x + gap, y: best.y + gap, rot: best.rot });
+    length = Math.max(length, best.end);
     sky = raise(sky, best);
   }
-  return { placed, tooBig };
+  return { placed, tooBig, length };
 }
 
 function raise(sky, { x, w, end }) {

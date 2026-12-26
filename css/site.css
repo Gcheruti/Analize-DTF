@@ -82,7 +82,8 @@ main { display: grid; grid-template-columns: auto minmax(0, 1fr) 330px; min-heig
 
 .desk { display: grid; grid-template-rows: auto minmax(0, 1fr); background: var(--canvas); min-height: 0; }
 .doc { display: flex; align-items: stretch; justify-content: space-between; gap: 10px; background: var(--bar); border-bottom: 1px solid var(--line); }
-.doc p { display: flex; align-items: center; padding: 6px 14px; background: var(--panel); border-right: 1px solid var(--line); font-size: 14px; }
+.doc .tab { display: flex; align-items: center; background: var(--panel); border-right: 1px solid var(--line); }
+.hint { font-size: 14px; color: var(--soft); }
 .doc label { display: flex; align-items: center; gap: 8px; padding: 3px 8px; white-space: nowrap; }
 .doc select { width: auto; }
 .view { overflow: auto; padding: 0 0 40px; }
@@ -90,7 +91,7 @@ main { display: grid; grid-template-columns: auto minmax(0, 1fr) 330px; min-heig
 .film {
   display: grid;
   grid-template: 22px auto / 22px minmax(0, 1fr);
-  width: calc(min(100%, 880px) * var(--zoom, 1));
+  width: calc(min(100%, var(--fit, 880px)) * var(--zoom, 1));
   margin: 0 auto;
   padding-right: 14px;
 }
@@ -238,7 +239,11 @@ dialog.small[open] { display: block; }
   main { grid-template-columns: auto minmax(0, 1fr); }
   .strip, .desk { height: 60vh; height: 60svh; }
   .doc label { font-size: 0; gap: 0; }
-  .doc p { padding: 4px 10px; line-height: 1.2; }
+  .doc { gap: 4px; }
+  .doc .tab, .doc label { flex: 1 1 0; }
+  .doc .tab { flex-grow: 1.4; }
+  .doc label { padding: 3px 5px; }
+  .doc select { width: 100%; }
   aside { grid-column: 1 / -1; overflow: visible; border: 0; border-top: 1px solid var(--line); }
   footer { position: fixed; inset: auto 0 0; z-index: 5; }
 }

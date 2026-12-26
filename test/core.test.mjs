@@ -231,3 +231,22 @@ test('todas as formas de retícula cobrem a área do tom', () => {
     assert.ok(Math.abs(on / 90000 - 0.4) < 0.03, `${shape}: ${on / 90000}`);
   }
 });
+
+test('encaixe acha a combinação de giros que cabe em um A3', () => {
+  const items = [
+    ...['a', 'b'].map((id) => ({ id, w: 26, h: 6.7 })),
+    ...['c', 'd', 'e', 'f'].map((id) => ({ id, w: 9, h: 15 })),
+    ...['g', 'h'].map((id) => ({ id, w: 5, h: 5 })),
+  ];
+  const { placed } = c.pack(items, 29.7, 0.5);
+  const end = Math.max(...items.map((it) => placed.get(it.id).y + (placed.get(it.id).rot ? it.w : it.h)));
+  assert.ok(end + 0.5 <= 42, `terminou em ${end}`);
+  assert.deepEqual([...c.pack(items, 29.7, 0.5).placed], [...placed]);
+});
+
+test('encaixe de muitas peças continua rápido', () => {
+  const items = Array.from({ length: 300 }, (_, id) => ({ id, w: 5 + (id % 7), h: 4 + (id % 5) }));
+  const t = performance.now();
+  c.pack(items, 57, 0.5);
+  assert.ok(performance.now() - t < 1000);
+});

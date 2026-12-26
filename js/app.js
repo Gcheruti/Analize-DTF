@@ -14,7 +14,8 @@ const fmt = (n, digits = 1) => n.toLocaleString('pt-BR', { maximumFractionDigits
 
 // `state` é JSON puro, o que torna desfazer e salvar simples.
 // Os pixels ficam em `assets`, por id de arte.
-let state = { sheetW: 57, gap: 0.5, fine: 0.5, mark: '#0057ff', rotate: true, auto: true, prepare: true, samples: false, arts: [], pieces: [] };
+// `sheetH` nulo é rolo: o comprimento acompanha as artes.
+let state = { sheetW: 57, sheetH: null, gap: 0.5, fine: 0.5, mark: '#0057ff', rotate: true, auto: true, prepare: true, samples: false, arts: [], pieces: [] };
 const assets = new Map();
 let selected = null; // id da peça
 let zoom = 1;
@@ -25,8 +26,16 @@ let busy = false;
 const artOf = (piece) => state.arts.find((a) => a.id === piece.art);
 const current = () => state.pieces.find((p) => p.id === selected);
 const boxOf = (p) => ({ x: p.x, y: p.y, ...core.footprint(artOf(p), p.rot) });
-const sheetLength = () =>
+/** Até onde as artes vão, mesmo que passem da folha. */
+const usedLength = () =>
   state.pieces.length ? Math.max(...state.pieces.map((p) => p.y + boxOf(p).h)) + state.gap : 0;
+const sheetLength = () => state.sheetH ?? usedLength();
+
+/** Maior largura com que uma arte cabe inteira na folha. */
+const roomFor = (ratio) => {
+  const w = state.sheetW - 2 * state.gap;
+  return state.sheetH ? Math.min(w, (state.sheetH - 2 * state.gap) / ratio) : w;
+};
 
 function notice(text = '') {
   $('notice').textContent = text;
@@ -168,7 +177,7 @@ function addArt(original, { name, w, qty = 1, prep = null, blob, fileDpi = null 
   const asset = { original, blob, flat: Boolean(border && border.share > 0.85), opaque: isOpaque(original) };
   assets.set(art.id, asset);
   retouch(art, {});
-  const room = state.sheetW - 2 * state.gap;
+  const room = roomFor(art.ratio);
   if (w || art.w > room) resize(art, w ?? room);
   process(art);
   state.arts.push(art);
@@ -184,7 +193,7 @@ function setCopies(art, qty) {
     if (drop.has(selected)) selected = mine[0]?.id ?? null;
   }
   for (let i = mine.length; i < qty; i++) {
-    const y = sheetLength() || state.gap;
+    const y = usedLength() || state.gap;
     state.pieces.push({ id: uid(), art: art.id, x: state.gap, y, rot: 0 });
   }
 }
@@ -372,7 +381,12 @@ document.addEventListener('visibilitychange', () => {
 function arrange() {
   if (!state.auto) return;
   const items = state.pieces.map((p) => ({ id: p.id, ...core.footprint(artOf(p), 0) }));
-  const { placed, tooBig } = core.pack(items, state.sheetW, state.gap, state.rotate);
+  const lay = (rotate) => core.pack(items, state.sheetW, state.gap, rotate);
+  const fits = ({ placed, tooBig }) =>
+    !tooBig.length && items.every((it) => placed.get(it.id).y + (placed.get(it.id).rot ? it.w : it.h) <= state.sheetH - state.gap + 0.001);
+  // Em folha fixa não há filme a economizar: só gira se, em pé, não couber.
+  const upright = state.sheetH ? lay(false) : null;
+  const { placed, tooBig } = upright && fits(upright) ? upright : lay(state.rotate);
   for (const p of state.pieces) Object.assign(p, placed.get(p.id));
   let y = Math.max(0, ...state.pieces.filter((p) => placed.has(p.id)).map((p) => p.y + boxOf(p).h));
   for (const id of tooBig) {
@@ -387,7 +401,7 @@ function findProblems() {
   const clash = new Set();
   let outside = false;
   boxes.forEach((a, i) => {
-    if (a.x < -0.01 || a.y < -0.01 || a.x + a.w > state.sheetW + 0.01) {
+    if (a.x < -0.01 || a.y < -0.01 || a.x + a.w > state.sheetW + 0.01 || (state.sheetH && a.y + a.h > state.sheetH + 0.01)) {
       clash.add(state.pieces[i].id);
       outside = true;
     }
@@ -416,6 +430,9 @@ function draw() {
   drawArts();
   drawArtPanel();
   setIfIdle('sheetW', fmt(state.sheetW));
+  setIfIdle('sheetH', state.sheetH ? fmt(state.sheetH) : '');
+  $('preset').value = presetOf();
+  $('flip').disabled = !state.sheetH;
   setIfIdle('gap', fmt(state.gap, 2));
   setIfIdle('fine', fmt(state.fine, 2));
   $('rotate').checked = state.rotate;
@@ -482,22 +499,40 @@ function drawSheet() {
   if (hadFocus && selected) sheet.querySelector('.on')?.focus({ preventScroll: true });
 
   drawRulers(W, H);
-  $('docTab').textContent = `${state.samples ? 'Exemplo' : 'Folha'} ${fmt(W)} × ${fmt(length)} cm (RGB, ${core.DPI} DPI)`;
+  fitView();
   $('size').textContent = `${fmt(W)} × ${fmt(length)} cm`;
   const area = state.pieces.reduce((sum, p) => sum + boxOf(p).w * boxOf(p).h, 0);
   $('usage').textContent = outside
-    ? 'Há arte fora do filme'
+    ? 'Há arte que não cabe na folha'
     : clash.size
       ? 'Há artes sobrepostas'
       : length
-        ? `${Math.round((area / (W * length)) * 100)}% do filme ocupado`
+        ? `${Math.round((area / (W * length)) * 100)}% da folha ocupada`
         : 'Folha vazia';
 }
+
+/** Opção da lista que corresponde à folha atual, em pé ou deitada. */
+function presetOf() {
+  const { sheetW: w, sheetH: h } = state;
+  const names = h ? [`${w}x${h}`, `${h}x${w}`] : [`${w}x`];
+  return [...$('preset').options].find((o) => names.includes(o.value))?.value ?? 'custom';
+}
+
+/** Folha de tamanho fixo aparece inteira, para a arte ser vista em proporção a ela. */
+function fitView() {
+  const view = $('view');
+  if (!state.sheetH) $('film').style.removeProperty('--fit');
+  else {
+    const height = view.clientHeight - 22 - 16; // régua e folga
+    $('film').style.setProperty('--fit', `${Math.max(120, (height * state.sheetW) / state.sheetH) + 36}px`);
+  }
+}
+new ResizeObserver(fitView).observe($('view'));
 
 /** Réguas em cm, com número a cada 5 ou 10. */
 function drawRulers(W, H) {
   for (const [id, length] of [['rulerX', W], ['rulerY', H]]) {
-    const step = W > 30 ? 10 : 5;
+    const step = Math.max(W, state.sheetH ?? 0) > 70 ? 20 : W > 30 ? 10 : 5;
     const el = $(id);
     el.style.setProperty('--cm', length);
     const labels = [];
@@ -608,6 +643,7 @@ function drawArtPanel() {
       return li;
     }),
   );
+  $('fitSheet').hidden = !(art.w > roomFor(art.ratio) + 0.05);
   $('fit300').hidden = core.effectiveDpi(asset.base.width, art.w) >= 250;
 }
 
@@ -780,7 +816,7 @@ function removeSelected() {
 }
 
 /** Liga um campo de número: aplica ao sair dele ou no Enter, e rejeita valor inválido. */
-function numberField(id, min, max, apply, integer = false) {
+function numberField(id, min, max, apply, integer = false, whenEmpty = null) {
   const el = $(id);
   let typed = false;
   el.addEventListener('input', () => (typed = true));
@@ -789,7 +825,10 @@ function numberField(id, min, max, apply, integer = false) {
     if (!typed) return;
     typed = false;
     const v = num(el.value);
-    if (el.value.trim() && v >= min && v <= max && (!integer || Number.isInteger(v))) {
+    if (!el.value.trim() && whenEmpty) {
+      notice();
+      commit(whenEmpty);
+    } else if (el.value.trim() && v >= min && v <= max && (!integer || Number.isInteger(v))) {
       notice();
       commit(() => apply(v));
     } else {
@@ -809,6 +848,27 @@ numberField('artQty', 1, 300, (v) => edited() && setCopies(edited(), v), true);
 numberField('lpi', 10, 65, (v) => edited() && (edited().lpi = v), true);
 numberField('angle', 0, 90, (v) => edited() && (edited().angle = v));
 numberField('sheetW', 10, 200, (v) => (state.sheetW = v));
+numberField('sheetH', 5, 1000, (v) => (state.sheetH = v), false, () => (state.sheetH = null));
+$('preset').addEventListener('change', () => {
+  const v = $('preset').value;
+  if (v === 'custom') {
+    // Parte da folha atual; a medida é digitada no painel Folha.
+    $('sheetW').closest('details').open = true;
+    $('sheetW').focus();
+    $('sheetW').select();
+    return;
+  }
+  const [w, h] = v.split('x').map(Number);
+  notice();
+  commit(() => Object.assign(state, { sheetW: w, sheetH: h || null }));
+});
+$('flip').addEventListener('click', () => commit(() => Object.assign(state, { sheetW: state.sheetH, sheetH: state.sheetW })));
+$('fitSheet').addEventListener('click', () =>
+  commit(() => {
+    const art = artOf(current());
+    resize(art, Math.floor(roomFor(art.ratio) * 10) / 10);
+  }),
+);
 numberField('gap', 0, 5, (v) => (state.gap = v));
 numberField('fine', 0.1, 5, (v) => (state.fine = v));
 
@@ -1033,7 +1093,7 @@ $('saveOne').addEventListener('click', async () => {
 
 $('save').addEventListener('click', () => {
   if (findProblems().outside) {
-    notice('Há arte fora do filme. Diminua a arte marcada em vermelho ou aumente a largura do filme.');
+    notice('Há arte que não cabe na folha. Diminua ou mova a arte marcada em vermelho, ou escolha uma folha maior.');
     $('notice').scrollIntoView({ block: 'center' });
     return;
   }
