@@ -89,7 +89,7 @@ function draw() {
   } else put(art.after);
 
   if (probe && zoom >= 6) {
-    g.strokeStyle = '#d1006c';
+    g.strokeStyle = '#1473e6';
     g.lineWidth = 2;
     g.strokeRect(pan.x + probe.x * zoom, pan.y + probe.y * zoom, zoom, zoom);
   }

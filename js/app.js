@@ -384,6 +384,7 @@ function draw() {
   $('redo').disabled = !redo.length;
   $('save').disabled = busy || !state.pieces.length;
   $('pack').disabled = !state.pieces.length;
+  for (const b of document.querySelectorAll('[data-needs]')) b.disabled = !current();
 }
 
 function drawSheet() {
@@ -431,6 +432,8 @@ function drawSheet() {
   }
   if (hadFocus && selected) sheet.querySelector('.on')?.focus({ preventScroll: true });
 
+  drawRulers(W, H);
+  $('docTab').textContent = `${state.samples ? 'Exemplo' : 'Folha'} ${fmt(W)} × ${fmt(length)} cm (RGB, ${core.DPI} DPI)`;
   $('size').textContent = `${fmt(W)} × ${fmt(length)} cm`;
   const area = state.pieces.reduce((sum, p) => sum + boxOf(p).w * boxOf(p).h, 0);
   $('usage').textContent = outside
@@ -440,6 +443,23 @@ function drawSheet() {
       : length
         ? `${Math.round((area / (W * length)) * 100)}% do filme ocupado`
         : 'Folha vazia';
+}
+
+/** Réguas em cm, com número a cada 5 ou 10. */
+function drawRulers(W, H) {
+  for (const [id, length] of [['rulerX', W], ['rulerY', H]]) {
+    const step = W > 30 ? 10 : 5;
+    const el = $(id);
+    el.style.setProperty('--cm', length);
+    const labels = [];
+    for (let cm = 0; cm < length - step / 4; cm += step) {
+      const s = document.createElement('span');
+      s.textContent = cm;
+      s.style[id === 'rulerX' ? 'left' : 'top'] = `${(cm / length) * 100}%`;
+      labels.push(s);
+    }
+    el.replaceChildren(...labels);
+  }
 }
 
 function drawArts() {
@@ -710,6 +730,7 @@ $('autoRedo').addEventListener('click', async () => {
 $('autoOff').addEventListener('click', () =>
   commit(() => retouch(artOf(current()), { ...UNTOUCHED, done: null, tuned: false })),
 );
+for (const b of document.querySelectorAll('[data-do]')) b.addEventListener('click', () => $(b.dataset.do).click());
 $('pack').addEventListener('click', () => commit(() => (state.auto = true)));
 $('undo').addEventListener('click', () => travel(undo, redo));
 $('redo').addEventListener('click', () => travel(redo, undo));
