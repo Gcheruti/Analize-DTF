@@ -117,21 +117,14 @@ main { display: grid; grid-template-columns: auto minmax(0, 1fr) 330px; min-heig
 .piece, .piece:hover:not(:disabled) { position: absolute; min-height: 0; padding: 0; border: 0; border-radius: 0; background: none; }
 .piece img { position: absolute; left: 50%; top: 50%; max-width: none; pointer-events: none; user-select: none; }
 .piece.on, .piece:focus-visible { outline: 2px solid var(--blue); outline-offset: 0; z-index: 3; }
-/* Alças nos cantos da arte selecionada */
-.piece.on::before, .piece.on::after {
-  content: '';
-  position: absolute;
-  z-index: 1;
-  inset: -5px;
-  pointer-events: none;
-  --dot: linear-gradient(#fff 0 0) no-repeat;
-  background: var(--dot) 0 0 / 9px 9px, var(--dot) 100% 0 / 9px 9px, var(--dot) 0 100% / 9px 9px, var(--dot) 100% 100% / 9px 9px;
-}
-.piece.on::before {
-  inset: -7px;
-  --dot: linear-gradient(var(--blue) 0 0) no-repeat;
-  background-size: 13px 13px;
-}
+/* Alças: o quadrado visível é pequeno, mas a área de toque tem 32 px. */
+.grip { position: absolute; width: 32px; height: 32px; margin: -16px; display: grid; place-items: center; touch-action: none; z-index: 2; }
+.grip::before { content: ''; width: 11px; height: 11px; background: #fff; border: 2px solid var(--blue); }
+.grip.tl { left: 0; top: 0; cursor: nwse-resize; }
+.grip.tr { left: 100%; top: 0; cursor: nesw-resize; }
+.grip.bl { left: 0; top: 100%; cursor: nesw-resize; }
+.grip.br { left: 100%; top: 100%; cursor: nwse-resize; }
+.tip { position: absolute; left: 50%; top: 50%; translate: -50% -50%; padding: 2px 8px; border-radius: 3px; background: #000c; color: #fff; font-size: 14px; white-space: nowrap; pointer-events: none; }
 .piece.on { touch-action: none; cursor: move; }
 .piece.clash { outline: 2px dashed #ff3b30; }
 .empty { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: 16px; color: #1c1c1c; }
@@ -156,6 +149,14 @@ summary::-webkit-details-marker { display: none; }
 aside > details > summary::after { content: ''; width: 7px; height: 7px; margin-left: auto; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; rotate: -45deg; }
 aside > details[open] > summary::after { rotate: 45deg; }
 aside > details > :not(summary) { margin: 10px 12px; }
+.group { border: 1px solid var(--line); border-radius: 4px; background: #424242; }
+.group summary { display: flex; align-items: center; gap: 9px; min-height: var(--h); padding: 0 10px; font-weight: 600; cursor: pointer; list-style: none; }
+.group summary::before { content: ''; width: 6px; height: 6px; border: solid var(--soft); border-width: 0 1.5px 1.5px 0; rotate: -45deg; }
+.group[open] summary::before { rotate: 45deg; }
+/* Marca os grupos que estão mudando a arte, mesmo fechados */
+.group.used summary::after { content: 'em uso'; margin-left: auto; font-size: 13px; font-weight: 400; color: #9cc8ff; }
+.group > :not(summary) { margin: 6px 10px; }
+.group output { color: var(--ink); font-variant-numeric: tabular-nums; }
 .row3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: end; }
 .row2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; align-items: end; }
 .row2 button, .row3 button { padding: 0 4px; }

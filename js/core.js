@@ -229,17 +229,26 @@ export function cleanAlpha(img, { mode = 'medium', cut = 128 } = {}) {
 }
 
 // Ordem em que os pixels de uma célula recebem tinta, para que a área coberta
-// seja igual ao tom pedido. O ponto cresce redondo e se inverte depois de 50%.
+// seja igual ao tom pedido. O ponto cresce e se inverte depois de 50%.
 const CELL = 64;
-const DOT = (() => {
-  const wave = (i) => Math.cos((2 * Math.PI * (i + 0.5)) / CELL);
+const wave = (i) => Math.cos((2 * Math.PI * (i + 0.5)) / CELL);
+const away = (i) => Math.abs((((i + 0.5) / CELL + 0.5) % 1) - 0.5);
+const SHAPES = {
+  round: (u, v) => wave(u) + wave(v),
+  ellipse: (u, v) => wave(u) + 0.6 * wave(v),
+  line: (u, v) => wave(v) + 0.01 * wave(u),
+  square: (u, v) => -Math.max(away(u), away(v)),
+};
+const cells = {};
+function cellOf(shape) {
+  if (cells[shape]) return cells[shape];
   const order = Array.from({ length: CELL * CELL }, (_, i) => i);
-  const height = order.map((i) => wave(i % CELL) + wave(Math.floor(i / CELL)));
+  const height = order.map((i) => SHAPES[shape](i % CELL, Math.floor(i / CELL)));
   order.sort((a, b) => height[b] - height[a]);
   const rank = new Float32Array(order.length);
   order.forEach((cell, k) => (rank[cell] = (k + 0.5) / order.length));
-  return rank;
-})();
+  return (cells[shape] = rank);
+}
 
 /**
  * Retícula (halftone): troca transparência por pontos sólidos.
@@ -247,7 +256,8 @@ const DOT = (() => {
  * - full: a arte toda; o que se aproxima da cor `shirt` some, e a camiseta aparece.
  * `ink` abaixo de 1 põe menos tinta, acima de 1 põe mais.
  */
-export function halftone(img, { mode = 'fade', dpi = DPI, lpi = 35, angle = 22.5, shirt = [0, 0, 0], ink = 1 } = {}) {
+export function halftone(img, { mode = 'fade', dpi = DPI, lpi = 35, angle = 22.5, shirt = [0, 0, 0], ink = 1, shape = 'round' } = {}) {
+  const cell = cellOf(shape);
   const { data, width, height } = img;
   const period = dpi / lpi;
   const t = (angle * Math.PI) / 180;
@@ -272,7 +282,7 @@ export function halftone(img, { mode = 'fade', dpi = DPI, lpi = 35, angle = 22.5
       else if (tone > 0.95) tone = 1;
       const u = Math.floor(x * ux + y * uy) & (CELL - 1);
       const v = Math.floor(y * ux - x * uy) & (CELL - 1);
-      data[i + 3] = tone > DOT[v * CELL + u] ? 255 : 0;
+      data[i + 3] = tone > cell[v * CELL + u] ? 255 : 0;
     }
   }
 }
@@ -335,6 +345,177 @@ function distanceTo(isTarget, width, height, outsideIsTarget) {
     }
   }
   return (p) => d[(((p / width) | 0) + 1) * W + (p % width) + 1];
+}
+
+/** Distância exata até o alvo mais próximo, para contornos redondos de verdade. */
+function exactDistance(isTarget, width, height) {
+  const INF = 1e12;
+  const grid = new Float32Array(width * height);
+  for (let p = 0; p < grid.length; p++) grid[p] = isTarget(p) ? 0 : INF;
+  const size = Math.max(width, height);
+  const f = new Float64Array(size);
+  const v = new Int32Array(size);
+  const z = new Float64Array(size + 1);
+  const pass = (start, step, n) => {
+    for (let i = 0; i < n; i++) f[i] = grid[start + i * step];
+    let k = 0;
+    v[0] = 0;
+    z[0] = -INF;
+    z[1] = INF;
+    for (let q = 1; q < n; q++) {
+      let s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * (q - v[k]));
+      while (s <= z[k]) {
+        k--;
+        s = (f[q] + q * q - (f[v[k]] + v[k] * v[k])) / (2 * (q - v[k]));
+      }
+      v[++k] = q;
+      z[k] = s;
+      z[k + 1] = INF;
+    }
+    k = 0;
+    for (let q = 0; q < n; q++) {
+      while (z[k + 1] < q) k++;
+      grid[start + q * step] = (q - v[k]) ** 2 + f[v[k]];
+    }
+  };
+  for (let x = 0; x < width; x++) pass(x, width, height);
+  for (let y = 0; y < height; y++) pass(y * width, 1, width);
+  for (let p = 0; p < grid.length; p++) grid[p] = Math.sqrt(grid[p]);
+  return grid;
+}
+
+/** Níveis (preto e branco), saturação de -100 a 100 e nitidez de 0 a 100. */
+export function adjustColor({ data, width, height }, { black = 0, white = 255, sat = 0, sharp = 0 }) {
+  if (black > 0 || white < 255 || sat) {
+    const level = Uint8ClampedArray.from({ length: 256 }, (_, v) => ((v - black) * 255) / Math.max(1, white - black));
+    const k = 1 + sat / 100;
+    for (let i = 0; i < data.length; i += 4) {
+      if (!data[i + 3]) continue;
+      const r = level[data[i]];
+      const g = level[data[i + 1]];
+      const b = level[data[i + 2]];
+      const gray = 0.299 * r + 0.587 * g + 0.114 * b;
+      data[i] = gray + (r - gray) * k;
+      data[i + 1] = gray + (g - gray) * k;
+      data[i + 2] = gray + (b - gray) * k;
+    }
+  }
+  if (sharp > 0) {
+    const src = data.slice();
+    const amount = sharp / 50;
+    const row = width * 4;
+    for (let y = 0, i = 0; y < height; y++) {
+      for (let x = 0; x < width; x++, i += 4) {
+        if (!src[i + 3]) continue;
+        // Vizinhos transparentes não têm cor de verdade, então não entram na conta.
+        const near = [];
+        if (x > 0 && src[i - 1] > 128) near.push(i - 4);
+        if (x < width - 1 && src[i + 7] > 128) near.push(i + 4);
+        if (y > 0 && src[i - row + 3] > 128) near.push(i - row);
+        if (y < height - 1 && src[i + row + 3] > 128) near.push(i + row);
+        if (!near.length) continue;
+        for (let c = 0; c < 3; c++) {
+          let sum = 0;
+          for (const j of near) sum += src[j + c];
+          data[i + c] = src[i + c] + (src[i + c] - sum / near.length) * amount;
+        }
+      }
+    }
+  }
+}
+
+/** Mede as ilhas de pixels visíveis. Chama `each(pixels)` com os índices de cada uma. */
+function eachIsland({ data, width, height }, each) {
+  const n = width * height;
+  const seen = new Uint8Array(n);
+  const queue = new Int32Array(n);
+  for (let s = 0; s < n; s++) {
+    if (seen[s] || !data[s * 4 + 3]) continue;
+    let end = 0;
+    queue[end++] = s;
+    seen[s] = 1;
+    for (let at = 0; at < end; at++) {
+      const p = queue[at];
+      const x = p % width;
+      for (let dy = -width; dy <= width; dy += width) {
+        for (let dx = -1; dx <= 1; dx++) {
+          if (x + dx < 0 || x + dx >= width) continue;
+          const q = p + dy + dx;
+          if (q < 0 || q >= n || seen[q] || !data[q * 4 + 3]) continue;
+          seen[q] = 1;
+          queue[end++] = q;
+        }
+      }
+    }
+    each(queue.subarray(0, end));
+  }
+}
+
+const discArea = (diameter) => (Math.PI * diameter * diameter) / 4;
+
+/** Conta ilhas menores que um ponto de `diameter` pixels, e a área delas. */
+export function countSpecks(img, diameter) {
+  let count = 0;
+  let area = 0;
+  let total = 0;
+  eachIsland(img, (pixels) => {
+    total += pixels.length;
+    if (pixels.length >= discArea(diameter)) return;
+    count++;
+    area += pixels.length;
+  });
+  return { count, share: total ? area / total : 0 };
+}
+
+/** Apaga pontos soltos menores que `diameter` pixels. */
+export function removeSpecks(img, diameter) {
+  const limit = discArea(diameter);
+  eachIsland(img, (pixels) => {
+    if (pixels.length < limit) for (const p of pixels) img.data[p * 4 + 3] = 0;
+  });
+}
+
+/** Engrossa só os traços com menos de `minPx`, usando a cor deles. */
+export function thickenFine(img, minPx) {
+  const { data, width, height } = img;
+  const { map } = analyze(img, minPx);
+  const depth = distanceTo((p) => data[p * 4 + 3] < 128, width, height, true);
+  const src = data.slice();
+  const r = minPx / 2;
+  const reach = Math.ceil(r);
+  for (let p = 0; p < map.length; p++) {
+    if (map[p] !== FINE) continue;
+    const x = p % width;
+    const y = (p - x) / width;
+    const d = depth(p);
+    // Só o miolo do traço espalha tinta, para a grossura final ser a pedida.
+    if ((x > 0 && depth(p - 1) > d) || (x < width - 1 && depth(p + 1) > d)) continue;
+    if ((y > 0 && depth(p - width) > d) || (y < height - 1 && depth(p + width) > d)) continue;
+    for (let dy = -reach; dy <= reach; dy++) {
+      for (let dx = -reach; dx <= reach; dx++) {
+        const xx = x + dx;
+        const yy = y + dy;
+        if (dx * dx + dy * dy > r * r || xx < 0 || yy < 0 || xx >= width || yy >= height) continue;
+        const q = (yy * width + xx) * 4;
+        if (src[q + 3] >= 250) continue;
+        for (let c = 0; c < 3; c++) data[q + c] = src[p * 4 + c];
+        data[q + 3] = 255;
+      }
+    }
+  }
+}
+
+/** Contorno sólido por trás da arte, com `size` pixels de largura. */
+export function addOutline({ data, width, height }, size, color) {
+  const far = exactDistance((p) => data[p * 4 + 3] >= 128, width, height);
+  for (let p = 0, i = 0; p < far.length; p++, i += 4) {
+    const under = Math.max(0, Math.min(1, size + 0.5 - far[p]));
+    if (!under) continue;
+    const a = data[i + 3] / 255;
+    const out = a + under * (1 - a);
+    for (let c = 0; c < 3; c++) data[i + c] = (data[i + c] * a + color[c] * under * (1 - a)) / out;
+    data[i + 3] = out * 255;
+  }
 }
 
 export const SEMI = 1;

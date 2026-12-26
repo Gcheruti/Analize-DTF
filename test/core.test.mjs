@@ -179,3 +179,55 @@ test('PNG sai com tamanho, 300 DPI e os mesmos pixels', async () => {
   }
   assert.deepEqual(got, src);
 });
+
+test('apaga ponto solto e mantém a arte', () => {
+  const img = image(60, 60, (x, y) => [0, 0, 0, (x > 20 && y > 20) || (x === 3 && y === 3) ? 255 : 0]);
+  assert.equal(c.countSpecks(img, 5).count, 1);
+  c.removeSpecks(img, 5);
+  assert.equal(alpha(img, 3, 3), 0);
+  assert.equal(alpha(img, 40, 40), 255);
+});
+
+test('reforça o traço fino até a medida, com a cor dele, e não toca no grosso', () => {
+  const on = (x, y) => y >= 20 && y < 100 && ((x >= 30 && x < 33) || (x >= 70 && x < 100));
+  const img = image(120, 120, (x, y) => (on(x, y) ? [200, 0, 0, 255] : [0, 0, 0, 0]));
+  c.thickenFine(img, 10);
+  const row = (x0, x1) => Array.from({ length: x1 - x0 }, (_, k) => alpha(img, x0 + k, 60)).filter((a) => a === 255).length;
+  assert.ok(row(20, 45) >= 9 && row(20, 45) <= 12, `ficou com ${row(20, 45)}`);
+  assert.equal(row(60, 115), 30);
+  assert.equal(img.data[(60 * 120 + 28) * 4], 200);
+});
+
+test('contorno tem a largura pedida, também na diagonal', () => {
+  const img = image(101, 101, (x, y) => [0, 0, 255, Math.hypot(x - 50, y - 50) <= 15 ? 255 : 0]);
+  c.addOutline(img, 12, [255, 255, 0]);
+  // Redondo: em todas as direções, a borda fica a 15 + 12 pixels do centro.
+  for (let y = 0; y < 101; y++) {
+    for (let x = 0; x < 101; x++) {
+      const r = Math.hypot(x - 50, y - 50);
+      if (r < 26.5) assert.ok(alpha(img, x, y) >= 128, `vazio em ${r}`);
+      if (r > 27.5) assert.ok(alpha(img, x, y) < 128, `pintado em ${r}`);
+    }
+  }
+  assert.deepEqual([...img.data.slice((50 * 101 + 72) * 4, (50 * 101 + 72) * 4 + 3)], [255, 255, 0]);
+  assert.deepEqual([...img.data.slice((50 * 101 + 50) * 4, (50 * 101 + 50) * 4 + 3)], [0, 0, 255]);
+});
+
+test('níveis esticam o contraste e saturação -100 deixa cinza', () => {
+  const img = image(2, 1, (x) => (x ? [200, 200, 200, 255] : [50, 50, 50, 255]));
+  c.adjustColor(img, { black: 50, white: 200 });
+  assert.deepEqual([img.data[0], img.data[4]], [0, 255]);
+  const gray = image(1, 1, () => [200, 40, 90, 255]);
+  c.adjustColor(gray, { sat: -100 });
+  assert.ok(gray.data[0] === gray.data[1] && gray.data[1] === gray.data[2]);
+});
+
+test('todas as formas de retícula cobrem a área do tom', () => {
+  for (const shape of ['round', 'ellipse', 'line', 'square']) {
+    const img = image(300, 300, () => [0, 0, 0, 102]);
+    c.halftone(img, { lpi: 25, shape });
+    let on = 0;
+    for (let i = 3; i < img.data.length; i += 4) on += img.data[i] ? 1 : 0;
+    assert.ok(Math.abs(on / 90000 - 0.4) < 0.03, `${shape}: ${on / 90000}`);
+  }
+});

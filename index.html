@@ -66,10 +66,21 @@
       <h2 id="artName"></h2>
       <div class="auto">
         <p id="autoText"></p>
+        <label>Receita
+          <select id="recipe">
+            <option value="auto">Automática, conforme a imagem</option>
+            <option value="logo">Logo e texto</option>
+            <option value="darkShirt">Foto em camiseta preta</option>
+            <option value="lightShirt">Foto em camiseta branca</option>
+            <option value="vintage">Vintage, com linhas grandes</option>
+            <option value="sticker">Adesivo, com contorno branco</option>
+          </select>
+        </label>
         <div class="row2">
-          <button id="autoRedo" type="button">Preparar de novo</button>
+          <button id="autoRedo" type="button">Aplicar receita</button>
           <button id="autoOff" type="button">Voltar ao original</button>
         </div>
+        <button id="toAll" type="button">Usar estes ajustes em todas as artes</button>
       </div>
       <ul id="checks" aria-label="Análise da arte"></ul>
       <button id="inspect" type="button">Examinar de perto</button>
@@ -79,40 +90,66 @@
         <label>Cópias<input id="artQty" inputmode="numeric" autocomplete="off"></label>
       </div>
       <button id="fit300" type="button" class="quiet">Usar o tamanho em 300 DPI</button>
-      <label class="check"><input id="bgOn" type="checkbox"> Remover fundo liso</label>
-      <div id="bgMore" hidden>
-        <label>Tolerância de cor<input id="bgTol" type="range" min="4" max="120"></label>
-        <label class="check"><input id="bgHoles" type="checkbox"> Limpar também as áreas internas da mesma cor</label>
-      </div>
-      <label class="check"><input id="solid" type="checkbox"> Remover semitransparência</label>
-      <div id="solidMore" hidden>
-        <label>Modo de correção
-          <select id="mode">
-            <option value="soft">Suave: tira sombras, preserva o contorno</option>
-            <option value="medium">Moderado: firma toda a arte</option>
-            <option value="strong">Agressivo: firma e apara a borda</option>
+      <details class="group" open>
+        <summary>Fundo e limpeza</summary>
+        <label class="check"><input id="bgOn" type="checkbox"> Remover fundo liso</label>
+        <div id="bgMore" hidden>
+          <label>Tolerância de cor<input id="bgTol" type="range" min="4" max="120"></label>
+          <label class="check"><input id="bgHoles" type="checkbox"> Limpar também as áreas internas da mesma cor</label>
+        </div>
+        <label>Apagar pontos soltos de até <output for="specks"></output><input id="specks" type="range" min="0" max="3" step="0.1" data-unit=" mm"></label>
+      </details>
+      <details class="group">
+        <summary>Cor e nitidez</summary>
+        <label>Preto em <output for="black"></output><input id="black" type="range" min="0" max="120"></label>
+        <label>Branco em <output for="white"></output><input id="white" type="range" min="135" max="255"></label>
+        <label>Saturação <output for="sat"></output><input id="sat" type="range" min="-100" max="100"></label>
+        <label>Nitidez <output for="sharp"></output><input id="sharp" type="range" min="0" max="100"></label>
+      </details>
+      <details class="group">
+        <summary>Traços e contorno</summary>
+        <label class="check"><input id="thick" type="checkbox"> Reforçar traços finos demais</label>
+        <label>Contorno <output for="outline"></output><input id="outline" type="range" min="0" max="8" step="0.1" data-unit=" mm"></label>
+        <label>Cor do contorno<input id="outColor" type="color"></label>
+      </details>
+      <details class="group">
+        <summary>Semitransparência</summary>
+        <label class="check"><input id="solid" type="checkbox"> Remover semitransparência</label>
+        <div id="solidMore" hidden>
+          <label>Modo de correção
+            <select id="mode">
+              <option value="soft">Suave: tira sombras, preserva o contorno</option>
+              <option value="medium">Moderado: firma toda a arte</option>
+              <option value="strong">Agressivo: firma e apara a borda</option>
+            </select>
+          </label>
+          <label>Quanto limpar
+            <input id="cut" type="range" min="5" max="250">
+            <span class="ends"><span>preserva mais</span><span>limpa mais</span></span>
+          </label>
+        </div>
+      </details>
+      <details class="group">
+        <summary>Retícula (halftone)</summary>
+        <label>Onde aplicar
+          <select id="ht">
+            <option value="">Sem retícula</option>
+            <option value="fade">Só em sombras e degradês</option>
+            <option value="full">Na arte toda, vazando a cor da camiseta</option>
           </select>
         </label>
-        <label>Quanto limpar
-          <input id="cut" type="range" min="5" max="250">
-          <span class="ends"><span>preserva mais</span><span>limpa mais</span></span>
-        </label>
-      </div>
-      <label>Retícula (halftone)
-        <select id="ht">
-          <option value="">Sem retícula</option>
-          <option value="fade">Só em sombras e degradês</option>
-          <option value="full">Na arte toda, vazando a cor da camiseta</option>
-        </select>
-      </label>
-      <div id="htMore" class="row3" hidden>
-        <label>Pontos (LPI)<input id="lpi" inputmode="numeric" autocomplete="off"></label>
-        <label>Ângulo (°)<input id="angle" inputmode="decimal" autocomplete="off"></label>
-        <label id="shirtBox">Camiseta<input id="htShirt" type="color"></label>
-        <label id="inkBox">Tinta
-          <select id="ink"><option value="0.7">menos</option><option value="1">normal</option><option value="1.4">mais</option></select>
-        </label>
-      </div>
+        <div id="htMore" class="row3" hidden>
+          <label>Forma
+            <select id="shape"><option value="round">redonda</option><option value="ellipse">elipse</option><option value="line">linha</option><option value="square">quadrada</option></select>
+          </label>
+          <label>Pontos (LPI)<input id="lpi" inputmode="numeric" autocomplete="off"></label>
+          <label>Ângulo (°)<input id="angle" inputmode="decimal" autocomplete="off"></label>
+          <label id="shirtBox">Camiseta<input id="htShirt" type="color"></label>
+          <label id="inkBox">Tinta
+            <select id="ink"><option value="0.7">menos</option><option value="1">normal</option><option value="1.4">mais</option></select>
+          </label>
+        </div>
+      </details>
       <div class="row3">
         <button id="turn" type="button">Girar 90°</button>
         <button id="dup" type="button">Duplicar</button>

@@ -1,5 +1,5 @@
 import * as core from './core.js';
-import { UNTOUCHED } from './auto.js';
+import { UNTOUCHED, applyRecipe } from './auto.js';
 import * as formats from './formats.js';
 import { openLens, setProblems } from './lens.js';
 import { samples } from './samples.js';
@@ -45,10 +45,16 @@ function toCanvas(source, w, h) {
   return c;
 }
 
-const settingsKey = (a) => JSON.stringify([a.bg, a.tol, a.holes, a.solid, a.cut, a.mode]);
+// `art.s` é a escala: pixels da imagem por cm impresso. Contorno, reforço e pontos
+// soltos são medidos em mm, então dependem dela.
+const settingsKey = (a) =>
+  JSON.stringify([
+    a.bg, a.tol, a.holes, a.solid, a.cut, a.mode, a.black, a.white, a.sat, a.sharp, a.specks, a.thick, a.outline, a.outColor,
+    a.specks || a.thick || a.outline ? [a.s, state.fine] : 0,
+  ]);
 
 /** A retícula depende também do tamanho impresso, porque o ponto tem medida física. */
-const finalKey = (a) => settingsKey(a) + (a.ht ? JSON.stringify([a.ht, a.lpi, a.angle, a.shirt, a.ink, a.w]) : '');
+const finalKey = (a) => settingsKey(a) + (a.ht ? JSON.stringify([a.ht, a.lpi, a.angle, a.shirt, a.ink, a.shape, a.w]) : '');
 
 /** Recalcula a arte a partir do original, conforme os ajustes dela. */
 function process(art) {
@@ -64,18 +70,39 @@ function process(art) {
   asset.url = thumb.toDataURL('image/png');
 }
 
-/** Fundo, semitransparência e recorte das margens vazias. */
+const pixels = (canvas) => canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+
+/** Recorta (ou alarga, se a caixa passar da borda) uma imagem para um canvas novo. */
+function cropTo(img, box) {
+  const canvas = document.createElement('canvas');
+  canvas.width = box.w;
+  canvas.height = box.h;
+  canvas.getContext('2d', { willReadFrequently: true }).putImageData(img, -box.x, -box.y);
+  return canvas;
+}
+
+/** Aplica os ajustes ao original, na ordem de um preparo manual, e corta as margens. */
 function correct(art, asset) {
   const { width, height } = asset.original;
-  const img = asset.original.getContext('2d').getImageData(0, 0, width, height);
+  const img = pixels(asset.original);
+  const mm = art.s / 10;
   if (art.bg) core.removeFlatBackground(img, { tolerance: art.tol, holes: art.holes });
+  core.adjustColor(img, art);
   if (art.solid) core.cleanAlpha(img, { mode: art.mode, cut: art.cut });
+  if (art.specks) core.removeSpecks(img, art.specks * mm);
   const box = core.visibleBox(img);
-  const crop = box ?? { x: 0, y: 0, w: width, h: height };
-  const base = document.createElement('canvas');
-  base.width = crop.w;
-  base.height = crop.h;
-  base.getContext('2d').putImageData(img, -crop.x, -crop.y);
+  let crop = box ?? { x: 0, y: 0, w: width, h: height };
+  let base;
+  if (box && (art.thick || art.outline)) {
+    const pad = Math.ceil(art.outline * mm + (art.thick ? state.fine * mm : 0)) + 1;
+    crop = { x: crop.x - pad, y: crop.y - pad, w: crop.w + 2 * pad, h: crop.h + 2 * pad };
+    const wide = pixels(cropTo(img, crop));
+    if (art.thick) core.thickenFine(wide, state.fine * mm);
+    if (art.outline) core.addOutline(wide, art.outline * mm, rgb(art.outColor));
+    const tight = core.visibleBox(wide);
+    base = cropTo(wide, tight);
+    crop = { x: crop.x + tight.x, y: crop.y + tight.y, w: tight.w, h: tight.h };
+  } else base = cropTo(img, crop);
   Object.assign(asset, { key: settingsKey(art), finalKey: null, base, crop, blank: !box, report: null });
 }
 
@@ -94,6 +121,7 @@ function applyHalftone(art, base) {
     angle: art.angle,
     shirt: rgb(art.shirt),
     ink: art.ink,
+    shape: art.shape,
   });
   g.putImageData(img, 0, 0);
   return canvas;
@@ -104,14 +132,24 @@ const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 /** Muda ajustes da arte sem mudar a escala do desenho quando o recorte muda. */
 function retouch(art, change) {
   const asset = assets.get(art.id);
-  const before = asset.base.width;
   Object.assign(art, change);
   if (asset.key !== settingsKey(art)) {
     correct(art, asset);
-    art.w = (art.w * asset.base.width) / before;
+    art.w = asset.base.width / art.s;
     art.ratio = asset.base.height / asset.base.width;
   }
   process(art);
+}
+
+/** Muda a largura impressa. O contorno mantém a medida em mm, sem crescer junto. */
+function resize(art, w) {
+  const asset = assets.get(art.id);
+  const edge = (2 * art.outline) / 10;
+  const drawing = asset.base.width - edge * art.s;
+  art.s = drawing / Math.max(0.2, w - edge);
+  if (asset.key !== settingsKey(art)) correct(art, asset);
+  art.w = w;
+  art.ratio = asset.base.height / asset.base.width;
 }
 
 function isOpaque(canvas) {
@@ -120,15 +158,18 @@ function isOpaque(canvas) {
   return true;
 }
 
+/** 300 DPI, ou o que couber na largura do filme. */
+const defaultScale = (canvas) => Math.max(core.DPI / 2.54, canvas.width / (state.sheetW - 2 * state.gap));
+
 function addArt(original, { name, w, qty = 1, prep = null, blob, fileDpi = null }) {
-  const art = { id: uid(), name, w: 1, ratio: 1, fileDpi, ...UNTOUCHED, ...prep?.settings, done: prep?.done ?? null, tuned: false };
-  const border = core.borderColor(original.getContext('2d').getImageData(0, 0, original.width, original.height));
-  assets.set(art.id, { original, blob, flat: Boolean(border && border.share > 0.85), opaque: isOpaque(original) });
-  correct(art, assets.get(art.id));
-  const { base } = assets.get(art.id);
-  art.ratio = base.height / base.width;
-  // Sem medida definida, usa 300 DPI, limitado à largura do filme.
-  art.w = w ?? Math.min((base.width * 2.54) / core.DPI, state.sheetW - 2 * state.gap);
+  const s = w ? original.width / w : defaultScale(original);
+  const art = { id: uid(), name, s, w: 1, ratio: 1, fileDpi, ...UNTOUCHED, ...prep?.settings, done: prep?.done ?? null, tuned: false };
+  const border = core.borderColor(pixels(original));
+  const asset = { original, blob, flat: Boolean(border && border.share > 0.85), opaque: isOpaque(original) };
+  assets.set(art.id, asset);
+  retouch(art, {});
+  const room = state.sheetW - 2 * state.gap;
+  if (w || art.w > room) resize(art, w ?? room);
   process(art);
   state.arts.push(art);
   setCopies(art, qty);
@@ -195,7 +236,7 @@ worker.onmessage = ({ data: { id, result } }) => {
 };
 
 /** Espessura mínima em pixels, que depende do tamanho impresso. */
-const minStroke = (art) => ((state.fine / 10) * assets.get(art.id).base.width) / art.w;
+const minStroke = (art) => (state.fine / 10) * art.s;
 
 function askWorker(message) {
   const id = uid();
@@ -206,8 +247,8 @@ function askWorker(message) {
 }
 
 /** Escolhe os ajustes conforme a imagem original. */
-const prepare = (canvas) =>
-  askWorker({ task: 'suggest', img: canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height) });
+const prepare = (canvas, scale = defaultScale(canvas)) =>
+  askWorker({ task: 'suggest', img: pixels(canvas), options: { ppmm: scale / 10, fine: state.fine } });
 
 function runAnalysis(art) {
   const { base } = assets.get(art.id); // antes da retícula, cujos pontos são finos de propósito
@@ -421,6 +462,14 @@ function drawSheet() {
         transform: `translate(-50%, -50%) rotate(${p.rot}deg)`,
       });
       el.append(img);
+      if (p.id === selected) {
+        for (const corner of ['tl', 'tr', 'bl', 'br']) {
+          const grip = document.createElement('span');
+          grip.className = `grip ${corner}`;
+          grip.dataset.corner = corner;
+          el.append(grip);
+        }
+      }
       return el;
     }),
   );
@@ -491,6 +540,10 @@ function drawArts() {
   );
 }
 
+const showValue = (el) => {
+  document.querySelector(`output[for="${el.id}"]`).textContent = `${fmt(Number(el.value))}${el.dataset.unit ?? ''}`;
+};
+
 function drawArtPanel() {
   const piece = current();
   $('artPanel').hidden = !piece;
@@ -509,6 +562,23 @@ function drawArtPanel() {
   $('solidMore').hidden = !art.solid;
   $('cut').value = art.cut ?? 128;
   $('mode').value = art.mode ?? 'medium';
+  for (const id of ['specks', 'black', 'white', 'sat', 'sharp', 'outline']) {
+    $(id).value = art[id];
+    showValue($(id));
+  }
+  $('thick').checked = art.thick;
+  $('outColor').value = art.outColor;
+  $('shape').value = art.shape;
+  $('recipe').value = art.recipe ?? 'auto';
+  const used = [
+    art.bg || art.specks,
+    art.black || art.white < 255 || art.sat || art.sharp,
+    art.thick || art.outline,
+    art.solid,
+    art.ht,
+  ];
+  document.querySelectorAll('.group').forEach((el, i) => el.classList.toggle('used', Boolean(used[i])));
+  $('toAll').hidden = state.arts.length < 2;
   $('ht').value = art.ht;
   $('htMore').hidden = !art.ht;
   $('shirtBox').hidden = $('inkBox').hidden = art.ht !== 'full';
@@ -592,9 +662,52 @@ function moveTo(piece, x, y) {
   piece.y = Math.max(0, y);
 }
 
+/** Redimensiona pela alça, mantendo parado o canto oposto. Vale para todas as cópias. */
+function dragCorner(e, el, corner) {
+  const piece = state.pieces.find((p) => p.id === el.dataset.id);
+  const art = artOf(piece);
+  const cm = state.sheetW / $('sheet').getBoundingClientRect().width;
+  const box = boxOf(piece);
+  const [sx, sy] = [corner[1] === 'r' ? 1 : -1, corner[0] === 'b' ? 1 : -1];
+  const diagonal = Math.hypot(box.w, box.h);
+  const start = { x: e.clientX, y: e.clientY };
+  let k = 1;
+  const tip = document.createElement('span');
+  tip.className = 'tip';
+  el.setPointerCapture(e.pointerId);
+  const place = () => ({
+    x: sx > 0 ? box.x : box.x + box.w * (1 - k),
+    y: sy > 0 ? box.y : box.y + box.h * (1 - k),
+  });
+  const move = (ev) => {
+    const along = ((ev.clientX - start.x) * sx * box.w + (ev.clientY - start.y) * sy * box.h) / diagonal;
+    k = Math.max(0.5 / art.w, Math.min(200 / art.w, 1 + (along * cm) / diagonal));
+    const at = place();
+    Object.assign(el.style, { left: `${at.x / cm}px`, top: `${at.y / cm}px`, width: `${(box.w * k) / cm}px`, height: `${(box.h * k) / cm}px` });
+    tip.textContent = `${fmt(art.w * k)} × ${fmt(art.w * k * art.ratio)} cm`;
+    el.append(tip);
+  };
+  el.addEventListener('pointermove', move);
+  el.addEventListener(
+    'lostpointercapture',
+    () => {
+      el.removeEventListener('pointermove', move);
+      if (Math.abs(k - 1) < 0.004) return draw();
+      const at = place();
+      commit(() => {
+        resize(art, Math.round(art.w * k * 10) / 10);
+        // Com o encaixe ligado, a folha se reorganiza; sem ele, a arte fica onde está.
+        if (!state.auto) moveTo(piece, at.x, at.y);
+      });
+    },
+    { once: true },
+  );
+}
+
 $('sheet').addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.piece');
   if (!el || e.button) return;
+  if (e.target.dataset.corner) return dragCorner(e, el, e.target.dataset.corner);
   // No toque, o primeiro toque seleciona, para a folha continuar rolando com o dedo.
   if (e.pointerType !== 'mouse' && el.dataset.id !== selected) return;
   const piece = state.pieces.find((p) => p.id === el.dataset.id);
@@ -690,8 +803,8 @@ function numberField(id, min, max, apply, integer = false) {
 let editing = null;
 for (const id of ['artW', 'artH', 'artQty', 'lpi', 'angle']) $(id).addEventListener('focus', () => (editing = current()?.art));
 const edited = () => state.arts.find((a) => a.id === editing);
-numberField('artW', 0.5, 200, (v) => edited() && (edited().w = v));
-numberField('artH', 0.5, 500, (v) => edited() && (edited().w = v / edited().ratio));
+numberField('artW', 0.5, 200, (v) => edited() && resize(edited(), v));
+numberField('artH', 0.5, 500, (v) => edited() && resize(edited(), v / edited().ratio));
 numberField('artQty', 1, 300, (v) => edited() && setCopies(edited(), v), true);
 numberField('lpi', 10, 65, (v) => edited() && (edited().lpi = v), true);
 numberField('angle', 0, 90, (v) => edited() && (edited().angle = v));
@@ -700,11 +813,27 @@ numberField('gap', 0, 5, (v) => (state.gap = v));
 numberField('fine', 0.1, 5, (v) => (state.fine = v));
 
 const tweak = (id, read) =>
-  $(id).addEventListener('change', () => commit(() => retouch(artOf(current()), { ...read($(id)), tuned: true })));
+  $(id).addEventListener('change', () => {
+    const { id: art } = artOf(current());
+    const change = { ...read($(id)), tuned: true };
+    $('usage').textContent = 'Aplicando…';
+    // Dá tempo de a tela mostrar o aviso antes do cálculo.
+    setTimeout(() => {
+      const target = state.arts.find((a) => a.id === art);
+      if (target) commit(() => retouch(target, change));
+    }, 20);
+  });
 tweak('bgOn', (el) => ({ bg: el.checked }));
 tweak('bgTol', (el) => ({ tol: Number(el.value) }));
 tweak('bgHoles', (el) => ({ holes: el.checked }));
 tweak('solid', (el) => ({ solid: el.checked }));
+for (const id of ['specks', 'black', 'white', 'sat', 'sharp', 'outline']) {
+  tweak(id, (el) => ({ [id]: Number(el.value) }));
+  $(id).addEventListener('input', () => showValue($(id)));
+}
+tweak('thick', (el) => ({ thick: el.checked }));
+tweak('outColor', (el) => ({ outColor: el.value }));
+tweak('shape', (el) => ({ shape: el.value }));
 tweak('ht', (el) => ({ ht: el.value }));
 tweak('htShirt', (el) => ({ shirt: el.value }));
 tweak('ink', (el) => ({ ink: Number(el.value) }));
@@ -713,22 +842,35 @@ tweak('cut', (el) => ({ cut: Number(el.value) }));
 $('fit300').addEventListener('click', () =>
   commit(() => {
     const art = artOf(current());
-    art.w = (assets.get(art.id).base.width * 2.54) / core.DPI;
+    resize(art, (assets.get(art.id).base.width * 2.54) / core.DPI);
   }),
 );
 
 $('rotate').addEventListener('change', () => commit(() => (state.rotate = $('rotate').checked)));
 $('autoOn').addEventListener('change', () => commit(() => (state.prepare = $('autoOn').checked)));
 $('autoRedo').addEventListener('click', async () => {
-  const { id } = artOf(current());
+  const { id, s: scale } = artOf(current());
+  const recipe = $('recipe').value;
   $('autoRedo').disabled = true;
-  const prep = await prepare(assets.get(id).original);
+  $('usage').textContent = 'Aplicando…';
+  const prep = applyRecipe(recipe, await prepare(assets.get(id).original, scale));
   $('autoRedo').disabled = false;
   const art = state.arts.find((a) => a.id === id);
-  if (art) commit(() => retouch(art, { ...prep.settings, done: prep.done, tuned: false }));
+  if (art) commit(() => retouch(art, { ...prep.settings, done: prep.done, recipe, tuned: false }));
+});
+$('toAll').addEventListener('click', () => {
+  const { id } = artOf(current());
+  $('usage').textContent = 'Aplicando…';
+  setTimeout(() => {
+    const from = state.arts.find((a) => a.id === id);
+    const copy = Object.fromEntries(Object.keys(UNTOUCHED).map((k) => [k, from[k]]));
+    commit(() => {
+      for (const art of state.arts) if (art !== from) retouch(art, { ...copy, done: [`Ajustes copiados de ${from.name}.`], recipe: from.recipe, tuned: false });
+    });
+  }, 20);
 });
 $('autoOff').addEventListener('click', () =>
-  commit(() => retouch(artOf(current()), { ...UNTOUCHED, done: null, tuned: false })),
+  commit(() => retouch(artOf(current()), { ...UNTOUCHED, done: null, recipe: 'auto', tuned: false })),
 );
 for (const b of document.querySelectorAll('[data-do]')) b.addEventListener('click', () => $(b.dataset.do).click());
 $('pack').addEventListener('click', () => commit(() => (state.auto = true)));
@@ -935,7 +1077,10 @@ async function start() {
       }
       state = { ...state, ...saved.state };
       state.arts = state.arts.map((a) => ({ ...UNTOUCHED, ...a }));
-      state.arts.forEach(process);
+      for (const art of state.arts) {
+        process(art);
+        art.s ??= assets.get(art.id).base.width / art.w; // projetos salvos antes de existir a escala
+      }
       refresh();
       return;
     } catch {

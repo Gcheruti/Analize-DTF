@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { suggest } from '../js/auto.js';
+import { RECIPES, UNTOUCHED, applyRecipe, suggest } from '../js/auto.js';
 
 const SIZE = 120;
 const image = (at) => {
@@ -49,7 +49,39 @@ test('sujeira pequena: limpa sem retícula', () => {
   assert.equal(settings.ht, '');
 });
 
-test('arte pronta e foto cheia: não mexe', () => {
+test('arte pronta: não mexe', () => {
   assert.deepEqual(suggest(image((d) => [0, 80, 200, d < 40 ? 255 : 0])).done, []);
-  assert.deepEqual(suggest(image((d, x, y) => [x * 2, y * 2, (x * y) % 255, 255])).done, []);
+});
+
+test('foto apagada ganha contraste; logotipo com pouca faixa de tom não muda de cor', () => {
+  const photo = suggest(image((d, x, y) => [60 + x, 60 + y, 60 + ((x * y) % 120), 255])).settings;
+  assert.ok(photo.black > 0 && photo.white < 255 && photo.sharp > 0);
+  assert.equal(photo.bg, false);
+  const logo = suggest(image((d) => [90, 90, 140, d < 40 ? 255 : 0])).settings;
+  assert.deepEqual([logo.black, logo.white, logo.sharp], [0, 255, 0]);
+});
+
+test('traço fino é reforçado, ponto solto é apagado, retícula pronta é preservada', () => {
+  const thin = suggest(image((d, x, y) => [0, 0, 0, d < 30 || (y === 110 && x > 10 && x < 110) ? 255 : 0])).settings;
+  assert.equal(thin.thick, true);
+  const speck = suggest(image((d, x, y) => [0, 0, 0, d < 40 || (x === 5 && y === 5) ? 255 : 0])).settings;
+  assert.ok(speck.specks > 0);
+  const dots = suggest(image((d, x, y) => [0, 0, 0, x % 6 < 3 && y % 6 < 3 ? 255 : 0]));
+  assert.equal(dots.settings.specks, 0);
+  assert.equal(dots.settings.thick, false);
+  assert.match(dots.done.join(), /já tem retícula/);
+});
+
+test('toda receita só usa ajustes que existem', () => {
+  for (const name of Object.keys(RECIPES)) {
+    const { settings } = applyRecipe(name, { settings: { ...UNTOUCHED }, done: [] });
+    assert.deepEqual(Object.keys(settings).sort(), Object.keys(UNTOUCHED).sort());
+  }
+});
+
+test('foto em camiseta preta: tira fundo branco, mas deixa o preto para a retícula', () => {
+  const run = (v) => applyRecipe('darkShirt', suggest(image((d) => (d < 40 ? [200, 0, 0, 255] : [v, v, v, 255]))));
+  assert.equal(run(255).settings.bg, true);
+  assert.equal(run(0).settings.bg, false);
+  assert.doesNotMatch(run(0).done.join(), /Fundo liso/);
 });

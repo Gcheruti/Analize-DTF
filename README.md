@@ -19,6 +19,7 @@ Aponte qualquer hospedagem de arquivos estáticos para esta pasta, sem comando d
 
 ## Limites atuais
 
+- As receitas em `js/auto.js` são pontos de partida; para criar outra, some um item em `RECIPES` e uma opção em `index.html`.
 - A remoção de fundo serve para fundo liso. Fotos precisam de um modelo de IA, ainda não incluído.
 - Aceita PNG, JPG e WebP. Imagens acima de 16 megapixels são reduzidas.
 - A camada de branco não é gerada; os arquivos saem transparentes, e o programa da impressora (RIP) cria o branco.
