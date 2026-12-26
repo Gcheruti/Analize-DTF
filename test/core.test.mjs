@@ -72,12 +72,86 @@ test('tira a cor do fundo do contorno', () => {
   assert.ok(Math.abs(img.data[i + 3] - 127) < 4);
 });
 
-test('mede área visível e transparência parcial', () => {
-  const img = image(10, 10, (x, y) => [0, 0, 0, x >= 2 && x < 6 && y >= 3 && y < 5 ? (x < 4 ? 100 : 255) : 0]);
-  assert.deepEqual(c.inspectAlpha(img), { box: { x: 2, y: 3, w: 4, h: 2 }, semi: 0.5 });
-  c.hardenEdges(img);
-  assert.deepEqual(c.inspectAlpha(img).box, { x: 4, y: 3, w: 2, h: 2 });
-  assert.equal(c.inspectAlpha(image(3, 3, () => [0, 0, 0, 0])).box, null);
+test('acha a área visível e limpa conforme o corte', () => {
+  const make = () => image(10, 10, (x, y) => [0, 0, 0, x >= 2 && x < 6 && y >= 3 && y < 5 ? (x < 4 ? 100 : 255) : 0]);
+  assert.deepEqual(c.visibleBox(make()), { x: 2, y: 3, w: 4, h: 2 });
+  const cleaned = make();
+  c.cleanAlpha(cleaned);
+  assert.deepEqual(c.visibleBox(cleaned), { x: 4, y: 3, w: 2, h: 2 });
+  const kept = make();
+  c.cleanAlpha(kept, { cut: 60 });
+  assert.deepEqual(c.visibleBox(kept), { x: 2, y: 3, w: 4, h: 2 });
+  assert.equal(c.visibleBox(image(3, 3, () => [0, 0, 0, 0])), null);
+});
+
+test('marca traço fino e não marca forma grossa', () => {
+  // quadrado de 40 px, traço de 4 px e traço de 14 px
+  const img = image(120, 60, (x, y) => {
+    const on = y >= 10 && y < 50 && ((x >= 5 && x < 45) || (x >= 60 && x < 64) || (x >= 80 && x < 94));
+    return [0, 0, 0, on ? 255 : 0];
+  });
+  const { map, semi } = c.analyze(img, 10);
+  const marked = (x0, x1) => {
+    let k = 0;
+    for (let y = 0; y < 60; y++) for (let x = x0; x < x1; x++) if (map[y * 120 + x] === c.FINE) k++;
+    return k;
+  };
+  assert.equal(marked(0, 50), 0);
+  assert.equal(marked(55, 70), 4 * 40);
+  assert.equal(marked(75, 100), 0);
+  assert.equal(semi, 0);
+});
+
+test('marca sombra semitransparente e ignora contorno suave', () => {
+  const edge = image(40, 40, (x) => [0, 0, 0, x < 10 ? 0 : x === 10 ? 120 : 255]);
+  assert.equal(c.analyze(edge, 4).semi, 0);
+  const shadow = image(40, 40, (x) => [0, 0, 0, x < 10 ? 0 : x < 25 ? 90 : 255]);
+  const { semi, map } = c.analyze(shadow, 4);
+  assert.equal(map[20 * 40 + 17], c.SEMI);
+  assert.ok(semi > 0.3 && semi < 0.5);
+});
+
+test('modos de limpeza: preserva o contorno, firma tudo, ou apara a borda', () => {
+  // vazio até 9, contorno suave na 10, sólido até 24, sombra de 25 em diante
+  const make = () => image(40, 40, (x) => [0, 0, 0, x < 10 ? 0 : x === 10 ? 120 : x < 25 ? 255 : 90]);
+  const row = (mode) => {
+    const img = make();
+    c.cleanAlpha(img, { mode });
+    return [10, 11, 20, 33].map((x) => alpha(img, x, 20));
+  };
+  assert.deepEqual(row('soft'), [120, 255, 255, 0]);
+  assert.deepEqual(row('medium'), [0, 255, 255, 0]);
+  assert.deepEqual(row('strong'), [0, 0, 255, 0]);
+});
+
+test('retícula cobre a área do tom e só deixa pixel sólido ou vazio', () => {
+  for (const tone of [0.2, 0.5, 0.8]) {
+    const img = image(300, 300, () => [10, 20, 30, Math.round(tone * 255)]);
+    c.halftone(img, { lpi: 30 });
+    let on = 0;
+    for (let i = 3; i < img.data.length; i += 4) {
+      assert.ok(img.data[i] === 0 || img.data[i] === 255);
+      on += img.data[i] ? 1 : 0;
+    }
+    assert.ok(Math.abs(on / 90000 - tone) < 0.02, `${tone}: ${on / 90000}`);
+  }
+});
+
+test('retícula preserva o sólido e, na arte toda, some com a cor da camiseta', () => {
+  const solid = image(50, 50, () => [200, 0, 0, 255]);
+  c.halftone(solid);
+  assert.ok(solid.data.every((v, i) => i % 4 !== 3 || v === 255));
+  const black = image(50, 50, () => [0, 0, 0, 255]);
+  c.halftone(black, { mode: 'full' });
+  assert.ok(black.data.every((v, i) => i % 4 !== 3 || v === 0));
+});
+
+test('lê o DPI gravado no PNG e no JPG', async () => {
+  const blob = await c.encodePng({ width: 2, height: 2, dpi: 72, drawBand: () => new Uint8ClampedArray(16) });
+  assert.equal(c.readDpi(new Uint8Array(await blob.arrayBuffer())), 72);
+  const jpg = Uint8Array.of(0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 1, 0, 96, 0, 96, 0, 0, 0, 0);
+  assert.equal(c.readDpi(jpg), 96);
+  assert.equal(c.readDpi(new Uint8Array(40)), null);
 });
 
 test('PNG sai com tamanho, 300 DPI e os mesmos pixels', async () => {

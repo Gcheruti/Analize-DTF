@@ -1,4 +1,7 @@
 import * as core from './core.js';
+import { UNTOUCHED } from './auto.js';
+import * as formats from './formats.js';
+import { openLens, setProblems } from './lens.js';
 import { samples } from './samples.js';
 import { loadProject, saveProject } from './store.js';
 
@@ -11,7 +14,7 @@ const fmt = (n, digits = 1) => n.toLocaleString('pt-BR', { maximumFractionDigits
 
 // `state` é JSON puro, o que torna desfazer e salvar simples.
 // Os pixels ficam em `assets`, por id de arte.
-let state = { sheetW: 57, gap: 0.5, rotate: true, auto: true, samples: false, arts: [], pieces: [] };
+let state = { sheetW: 57, gap: 0.5, fine: 0.5, mark: '#0057ff', rotate: true, auto: true, prepare: true, samples: false, arts: [], pieces: [] };
 const assets = new Map();
 let selected = null; // id da peça
 let zoom = 1;
@@ -42,47 +45,91 @@ function toCanvas(source, w, h) {
   return c;
 }
 
-const settingsKey = (a) => JSON.stringify([a.bg, a.tol, a.holes, a.solid]);
+const settingsKey = (a) => JSON.stringify([a.bg, a.tol, a.holes, a.solid, a.cut, a.mode]);
+
+/** A retícula depende também do tamanho impresso, porque o ponto tem medida física. */
+const finalKey = (a) => settingsKey(a) + (a.ht ? JSON.stringify([a.ht, a.lpi, a.angle, a.shirt, a.ink, a.w]) : '');
 
 /** Recalcula a arte a partir do original, conforme os ajustes dela. */
 function process(art) {
   const asset = assets.get(art.id);
-  const key = settingsKey(art);
-  if (asset.key === key) return;
+  if (asset.key !== settingsKey(art)) correct(art, asset);
+  if (asset.finalKey === finalKey(art)) return;
+  const { base } = asset;
+  asset.work = art.ht ? applyHalftone(art, base) : base;
+  asset.finalKey = finalKey(art);
+  const { width, height } = asset.work;
+  const s = Math.min(1, 900 / Math.max(width, height));
+  const thumb = toCanvas(asset.work, Math.max(1, Math.round(width * s)), Math.max(1, Math.round(height * s)));
+  asset.url = thumb.toDataURL('image/png');
+}
+
+/** Fundo, semitransparência e recorte das margens vazias. */
+function correct(art, asset) {
   const { width, height } = asset.original;
   const img = asset.original.getContext('2d').getImageData(0, 0, width, height);
   if (art.bg) core.removeFlatBackground(img, { tolerance: art.tol, holes: art.holes });
-  if (art.solid) core.hardenEdges(img);
-  const { box, semi } = core.inspectAlpha(img);
+  if (art.solid) core.cleanAlpha(img, { mode: art.mode, cut: art.cut });
+  const box = core.visibleBox(img);
   const crop = box ?? { x: 0, y: 0, w: width, h: height };
-  const work = document.createElement('canvas');
-  work.width = crop.w;
-  work.height = crop.h;
-  work.getContext('2d').putImageData(img, -crop.x, -crop.y);
-  const s = Math.min(1, 900 / Math.max(crop.w, crop.h));
-  const thumb = toCanvas(work, Math.max(1, Math.round(crop.w * s)), Math.max(1, Math.round(crop.h * s)));
-  Object.assign(asset, { key, work, semi, blank: !box, url: thumb.toDataURL('image/png') });
+  const base = document.createElement('canvas');
+  base.width = crop.w;
+  base.height = crop.h;
+  base.getContext('2d').putImageData(img, -crop.x, -crop.y);
+  Object.assign(asset, { key: settingsKey(art), finalKey: null, base, crop, blank: !box, report: null });
 }
+
+/** Leva a arte para 300 DPI no tamanho impresso e só então aplica os pontos. */
+function applyHalftone(art, base) {
+  const full = core.cmToPx(art.w);
+  const s = Math.min(1, Math.sqrt(MAX_PIXELS / (full * full * art.ratio)));
+  const w = Math.max(1, Math.floor(full * s));
+  const canvas = toCanvas(base, w, Math.max(1, Math.round(w * art.ratio)));
+  const g = canvas.getContext('2d');
+  const img = g.getImageData(0, 0, canvas.width, canvas.height);
+  core.halftone(img, {
+    mode: art.ht,
+    dpi: (w * 2.54) / art.w,
+    lpi: art.lpi,
+    angle: art.angle,
+    shirt: rgb(art.shirt),
+    ink: art.ink,
+  });
+  g.putImageData(img, 0, 0);
+  return canvas;
+}
+
+const rgb = (hex) => [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
 
 /** Muda ajustes da arte sem mudar a escala do desenho quando o recorte muda. */
 function retouch(art, change) {
-  const before = assets.get(art.id).work.width;
+  const asset = assets.get(art.id);
+  const before = asset.base.width;
   Object.assign(art, change);
+  if (asset.key !== settingsKey(art)) {
+    correct(art, asset);
+    art.w = (art.w * asset.base.width) / before;
+    art.ratio = asset.base.height / asset.base.width;
+  }
   process(art);
-  const { work } = assets.get(art.id);
-  art.w = (art.w * work.width) / before;
-  art.ratio = work.height / work.width;
 }
 
-function addArt(original, { name, w, qty = 1, bg = false, blob }) {
-  const art = { id: uid(), name, w: 1, ratio: 1, bg, tol: 28, holes: false, solid: false };
+function isOpaque(canvas) {
+  const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height);
+  for (let i = 3; i < data.length; i += 4) if (data[i] < 250) return false;
+  return true;
+}
+
+function addArt(original, { name, w, qty = 1, prep = null, blob, fileDpi = null }) {
+  const art = { id: uid(), name, w: 1, ratio: 1, fileDpi, ...UNTOUCHED, ...prep?.settings, done: prep?.done ?? null, tuned: false };
   const border = core.borderColor(original.getContext('2d').getImageData(0, 0, original.width, original.height));
-  assets.set(art.id, { original, blob, flat: Boolean(border && border.share > 0.85) });
-  process(art);
-  const { work } = assets.get(art.id);
-  art.ratio = work.height / work.width;
+  assets.set(art.id, { original, blob, flat: Boolean(border && border.share > 0.85), opaque: isOpaque(original) });
+  correct(art, assets.get(art.id));
+  const { base } = assets.get(art.id);
+  art.ratio = base.height / base.width;
   // Sem medida definida, usa 300 DPI, limitado à largura do filme.
-  art.w = w ?? Math.min((work.width * 2.54) / core.DPI, state.sheetW - 2 * state.gap);
+  art.w = w ?? Math.min((base.width * 2.54) / core.DPI, state.sheetW - 2 * state.gap);
+  process(art);
   state.arts.push(art);
   setCopies(art, qty);
   return art;
@@ -113,10 +160,13 @@ async function addFiles(files) {
       const bmp = await createImageBitmap(file);
       const s = Math.min(1, Math.sqrt(MAX_PIXELS / (bmp.width * bmp.height)));
       if (s < 1) problems.push(`${file.name} é muito grande e foi reduzida.`);
+      const canvas = toCanvas(bmp, Math.floor(bmp.width * s), Math.floor(bmp.height * s));
       ready.push({
-        canvas: toCanvas(bmp, Math.floor(bmp.width * s), Math.floor(bmp.height * s)),
+        canvas,
+        prep: state.prepare ? await prepare(canvas) : null,
         name: file.name.replace(/\.[^.]+$/, ''),
         blob: s === 1 ? file : undefined,
+        fileDpi: core.readDpi(new Uint8Array(await file.slice(0, 65536).arrayBuffer())),
       });
       bmp.close();
     } catch {
@@ -128,12 +178,106 @@ async function addFiles(files) {
     commit(() => {
       if (state.samples) Object.assign(state, { samples: false, arts: [], pieces: [], auto: true });
       let last;
-      for (const { canvas, name, blob } of ready) last = addArt(canvas, { name, blob });
+      for (const { canvas, ...info } of ready) last = addArt(canvas, info);
       selected = state.pieces.find((p) => p.art === last.id).id;
     });
   }
   notice(problems.join(' '));
 }
+
+/* ---------- análise ---------- */
+
+const worker = new Worker(new URL('./analyze-worker.js', import.meta.url), { type: 'module' });
+const waiting = new Map();
+worker.onmessage = ({ data: { id, result } }) => {
+  waiting.get(id)?.(result);
+  waiting.delete(id);
+};
+
+/** Espessura mínima em pixels, que depende do tamanho impresso. */
+const minStroke = (art) => ((state.fine / 10) * assets.get(art.id).base.width) / art.w;
+
+function askWorker(message) {
+  const id = uid();
+  return new Promise((ok) => {
+    waiting.set(id, ok);
+    worker.postMessage({ id, ...message }, [message.img.data.buffer]);
+  });
+}
+
+/** Escolhe os ajustes conforme a imagem original. */
+const prepare = (canvas) =>
+  askWorker({ task: 'suggest', img: canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height) });
+
+function runAnalysis(art) {
+  const { base } = assets.get(art.id); // antes da retícula, cujos pontos são finos de propósito
+  const img = base.getContext('2d').getImageData(0, 0, base.width, base.height);
+  return askWorker({ task: 'analyze', img, minPx: minStroke(art) });
+}
+
+const reportKey = (art) => `${settingsKey(art)}|${minStroke(art).toFixed(3)}`;
+let analyzing = false;
+
+/** Analisa, uma por vez, as artes que mudaram; a selecionada vem primeiro. */
+async function analyzePending() {
+  if (analyzing) return;
+  analyzing = true;
+  try {
+    for (;;) {
+      const stale = state.arts.filter((a) => assets.get(a.id).report?.key !== reportKey(a));
+      const art = stale.find((a) => a.id === current()?.art) ?? stale[0];
+      if (!art) return;
+      const key = reportKey(art);
+      const { semi, fine } = await runAnalysis(art);
+      assets.get(art.id).report = { key, semi, fine };
+      drawArts();
+      drawArtPanel();
+    }
+  } finally {
+    analyzing = false;
+  }
+}
+
+const percent = (v) => (v < 0.01 ? 'menos de 1%' : `${Math.round(v * 100)}%`);
+
+/** Itens da análise: [nível, título, explicação]. Níveis: ok, warn, bad, wait. */
+function checksFor(art) {
+  const asset = assets.get(art.id);
+  if (asset.blank) return [['bad', 'Nada sobrou da arte', 'Diminua a tolerância ou a limpeza.']];
+  const { width, height } = asset.base;
+  const dpi = core.effectiveDpi(width, art.w);
+  const best = `${fmt((width * 2.54) / core.DPI)} × ${fmt((height * 2.54) / core.DPI)} cm`;
+  const list = [
+    dpi >= 250
+      ? ['ok', `${dpi} DPI`, 'Boa resolução neste tamanho.']
+      : dpi >= 150
+        ? ['warn', `${dpi} DPI`, `Pode perder nitidez. Em 300 DPI, esta arte tem ${best}.`]
+        : ['bad', `${dpi} DPI`, `Vai sair borrada. Em 300 DPI, esta arte tem ${best}.`],
+    ['ok', `${fmt(art.w)} × ${fmt(art.w * art.ratio)} cm impressos`, `Arquivo com ${width} × ${height} pixels, já sem as margens vazias.${art.fileDpi ? ` O DPI gravado nele é ${art.fileDpi}.` : ''}`],
+    art.ht === 'full'
+      ? ['ok', 'Fundo vazado pela retícula', 'O que tem a cor da camiseta não será impresso.']
+      : asset.flat && !art.bg
+      ? ['bad', 'Fundo liso', 'O fundo seria impresso junto. Marque "Remover fundo liso".']
+      : asset.opaque && !art.bg
+        ? ['warn', 'Sem transparência', 'A imagem inteira será impressa, como um retângulo.']
+        : ['ok', 'Fundo transparente', 'Só a arte será impressa.'],
+  ];
+  const { report } = asset;
+  if (report?.key !== reportKey(art)) return [...list, ['wait', 'Analisando detalhes…', '']];
+  list.push(
+    art.ht
+      ? ['ok', 'Retícula aplicada', `Pontos sólidos de ${fmt(art.lpi)} LPI, sem semitransparência.`]
+      : report.semi > 0.002
+      ? [report.semi > 0.05 ? 'bad' : 'warn', `Semitransparência em ${percent(report.semi)} da arte`, 'Sombras e degradês podem sair com branco aparente.']
+      : ['ok', 'Sem semitransparência', 'Não há sombras nem degradês transparentes.'],
+    report.fine > 0.001
+      ? [report.fine > 0.05 ? 'bad' : 'warn', `Detalhes finos em ${percent(report.fine)} da arte`, `Há traços com menos de ${fmt(state.fine, 2)} mm, que podem não fixar.`]
+      : ['ok', 'Sem detalhes finos demais', `Os traços têm pelo menos ${fmt(state.fine, 2)} mm.`],
+  );
+  return list;
+}
+
+const worst = (list) => ['bad', 'warn', 'wait'].find((level) => list.some((c) => c[0] === level)) ?? 'ok';
 
 /* ---------- histórico e gravação ---------- */
 
@@ -166,7 +310,7 @@ function saveNow() {
     for (const { id } of copy.arts) {
       const asset = assets.get(id);
       asset.blob ??= await new Promise((ok) => asset.original.toBlob(ok));
-      arts.push({ id, blob: asset.blob, flat: asset.flat });
+      arts.push({ id, blob: asset.blob, flat: asset.flat, opaque: asset.opaque });
     }
     await saveProject({ state: copy, arts });
   });
@@ -216,7 +360,9 @@ function findProblems() {
 function refresh() {
   arrange();
   if (!current()) selected = null;
+  state.arts.forEach(process);
   draw();
+  analyzePending();
   saveSoon();
 }
 
@@ -230,7 +376,9 @@ function draw() {
   drawArtPanel();
   setIfIdle('sheetW', fmt(state.sheetW));
   setIfIdle('gap', fmt(state.gap, 2));
+  setIfIdle('fine', fmt(state.fine, 2));
   $('rotate').checked = state.rotate;
+  $('autoOn').checked = state.prepare;
   $('sampleNote').hidden = !state.samples;
   $('undo').disabled = !undo.length;
   $('redo').disabled = !redo.length;
@@ -310,7 +458,9 @@ function drawArts() {
       const name = document.createElement('b');
       name.textContent = art.name;
       const size = document.createElement('small');
-      size.textContent = `${fmt(art.w)} × ${fmt(art.w * art.ratio)} cm`;
+      const level = worst(checksFor(art));
+      size.textContent = `${fmt(art.w)} × ${fmt(art.w * art.ratio)} cm${{ bad: ', com problema', warn: ', confira' }[level] ?? ''}`;
+      size.classList.toggle('low', level === 'bad');
       text.append(name, size);
       const count = document.createElement('span');
       count.textContent = `${qty}×`;
@@ -336,26 +486,83 @@ function drawArtPanel() {
   $('bgTol').value = art.tol;
   $('bgHoles').checked = art.holes;
   $('solid').checked = art.solid;
+  $('solidMore').hidden = !art.solid;
+  $('cut').value = art.cut ?? 128;
+  $('mode').value = art.mode ?? 'medium';
+  $('ht').value = art.ht;
+  $('htMore').hidden = !art.ht;
+  $('shirtBox').hidden = $('inkBox').hidden = art.ht !== 'full';
+  setIfIdle('lpi', art.lpi);
+  setIfIdle('angle', fmt(art.angle));
+  $('htShirt').value = art.shirt;
+  $('ink').value = art.ink;
 
-  const dpi = core.effectiveDpi(asset.work.width, art.w);
-  const say = [];
-  if (asset.blank) say.push('Nada sobrou desta arte. Diminua a tolerância.');
-  else {
-    say.push(
-      dpi >= 250
-        ? `${dpi} DPI neste tamanho, bom para imprimir.`
-        : dpi >= 150
-          ? `${dpi} DPI neste tamanho, pode perder nitidez.`
-          : `${dpi} DPI neste tamanho, vai sair borrada. Reduza ou envie um arquivo maior.`,
-    );
-    if (asset.flat && !art.bg) say.push('Parece ter fundo liso, que seria impresso junto.');
-    if (asset.semi > 0.05 && !art.solid) {
-      say.push(`${Math.round(asset.semi * 100)}% da arte é semitransparente e pode sair com branco aparente.`);
-    }
-  }
-  $('quality').textContent = say.join(' ');
-  $('quality').classList.toggle('low', asset.blank || dpi < 150);
+  $('autoText').textContent =
+    (!art.done
+      ? 'Arte sem preparo automático.'
+      : art.done.length
+        ? `Preparo automático: ${art.done.join(' ')}`
+        : 'Preparo automático: a arte já estava pronta, nada mudou.') + (art.tuned ? ' Depois disso, você ajustou à mão.' : '');
+  $('checks').replaceChildren(
+    ...checksFor(art).map(([level, title, text]) => {
+      const li = document.createElement('li');
+      li.className = level;
+      li.innerHTML = ICONS[level];
+      const box = document.createElement('div');
+      const b = document.createElement('b');
+      b.textContent = title;
+      const small = document.createElement('small');
+      small.textContent = text;
+      box.append(b, small);
+      li.append(box);
+      return li;
+    }),
+  );
+  $('fit300').hidden = core.effectiveDpi(asset.base.width, art.w) >= 250;
 }
+
+const ICONS = {
+  ok: '<svg viewBox="0 0 22 22" role="img" aria-label="Certo"><circle cx="11" cy="11" r="11" fill="#0b7d3e"/><path d="m6 11.5 3.5 3.5L16 8" fill="none" stroke="#fff" stroke-width="2.4"/></svg>',
+  warn: '<svg viewBox="0 0 22 22" role="img" aria-label="Atenção"><path d="M11 1 22 21H0z" fill="#ffe100" stroke="#101719"/><path d="M11 8v6m0 2v2.4" stroke="#101719" stroke-width="2.4"/></svg>',
+  bad: '<svg viewBox="0 0 22 22" role="img" aria-label="Problema"><circle cx="11" cy="11" r="11" fill="#c4001f"/><path d="m7 7 8 8m0-8-8 8" stroke="#fff" stroke-width="2.4"/></svg>',
+  wait: '<svg viewBox="0 0 22 22" role="img" aria-label="Analisando"><circle cx="11" cy="11" r="9" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="4 4"/></svg>',
+};
+
+/* ---------- lente ---------- */
+
+function marks(map, kind, color, { width, height }) {
+  const canvas = document.createElement('canvas');
+  canvas.width = width;
+  canvas.height = height;
+  const g = canvas.getContext('2d');
+  const img = g.createImageData(width, height);
+  for (let p = 0, i = 0; p < map.length; p++, i += 4) if (map[p] === kind) img.data.set([...color, 255], i);
+  g.putImageData(img, 0, 0);
+  return canvas;
+}
+
+let lensMap = null; // { map, base, halftone }
+
+const problemLayers = () => ({
+  fine: marks(lensMap.map, core.FINE, [255, 0, 51], lensMap.base),
+  semi: marks(lensMap.map, lensMap.halftone ? -1 : core.SEMI, rgb(state.mark), lensMap.base),
+});
+
+$('inspect').addEventListener('click', async () => {
+  const art = artOf(current());
+  const { work, base, original, crop } = assets.get(art.id);
+  $('inspect').disabled = true;
+  const { map, semi, fine } = await runAnalysis(art);
+  $('inspect').disabled = false;
+  lensMap = { map, base, halftone: Boolean(art.ht) };
+  $('markColor').value = state.mark;
+  openLens({ after: work, before: original, crop, scale: work.width / base.width, problems: problemLayers() }, art.name, (semi && !art.ht) || fine ? 'problems' : 'after');
+});
+$('markColor').addEventListener('change', () => {
+  state.mark = $('markColor').value;
+  setProblems(problemLayers());
+  saveSoon();
+});
 
 /* ---------- arrastar e teclado ---------- */
 
@@ -461,22 +668,48 @@ function numberField(id, min, max, apply, integer = false) {
 
 // Guarda a arte ao focar: ao tocar em outra peça, o campo perde o foco depois da seleção.
 let editing = null;
-for (const id of ['artW', 'artH', 'artQty']) $(id).addEventListener('focus', () => (editing = current()?.art));
+for (const id of ['artW', 'artH', 'artQty', 'lpi', 'angle']) $(id).addEventListener('focus', () => (editing = current()?.art));
 const edited = () => state.arts.find((a) => a.id === editing);
 numberField('artW', 0.5, 200, (v) => edited() && (edited().w = v));
 numberField('artH', 0.5, 500, (v) => edited() && (edited().w = v / edited().ratio));
 numberField('artQty', 1, 300, (v) => edited() && setCopies(edited(), v), true);
+numberField('lpi', 10, 65, (v) => edited() && (edited().lpi = v), true);
+numberField('angle', 0, 90, (v) => edited() && (edited().angle = v));
 numberField('sheetW', 10, 200, (v) => (state.sheetW = v));
 numberField('gap', 0, 5, (v) => (state.gap = v));
+numberField('fine', 0.1, 5, (v) => (state.fine = v));
 
 const tweak = (id, read) =>
-  $(id).addEventListener('change', () => commit(() => retouch(artOf(current()), read($(id)))));
+  $(id).addEventListener('change', () => commit(() => retouch(artOf(current()), { ...read($(id)), tuned: true })));
 tweak('bgOn', (el) => ({ bg: el.checked }));
 tweak('bgTol', (el) => ({ tol: Number(el.value) }));
 tweak('bgHoles', (el) => ({ holes: el.checked }));
 tweak('solid', (el) => ({ solid: el.checked }));
+tweak('ht', (el) => ({ ht: el.value }));
+tweak('htShirt', (el) => ({ shirt: el.value }));
+tweak('ink', (el) => ({ ink: Number(el.value) }));
+tweak('mode', (el) => ({ mode: el.value }));
+tweak('cut', (el) => ({ cut: Number(el.value) }));
+$('fit300').addEventListener('click', () =>
+  commit(() => {
+    const art = artOf(current());
+    art.w = (assets.get(art.id).base.width * 2.54) / core.DPI;
+  }),
+);
 
 $('rotate').addEventListener('change', () => commit(() => (state.rotate = $('rotate').checked)));
+$('autoOn').addEventListener('change', () => commit(() => (state.prepare = $('autoOn').checked)));
+$('autoRedo').addEventListener('click', async () => {
+  const { id } = artOf(current());
+  $('autoRedo').disabled = true;
+  const prep = await prepare(assets.get(id).original);
+  $('autoRedo').disabled = false;
+  const art = state.arts.find((a) => a.id === id);
+  if (art) commit(() => retouch(art, { ...prep.settings, done: prep.done, tuned: false }));
+});
+$('autoOff').addEventListener('click', () =>
+  commit(() => retouch(artOf(current()), { ...UNTOUCHED, done: null, tuned: false })),
+);
 $('pack').addEventListener('click', () => commit(() => (state.auto = true)));
 $('undo').addEventListener('click', () => travel(undo, redo));
 $('redo').addEventListener('click', () => travel(redo, undo));
@@ -527,41 +760,78 @@ document.addEventListener('drop', (e) => {
   addFiles(e.dataTransfer.files);
 });
 
-/* ---------- exportação ---------- */
+/* ---------- salvar ---------- */
 
-function renderPng(onProgress) {
-  const width = core.cmToPx(state.sheetW);
-  const height = core.cmToPx(sheetLength());
+/** A folha em pixels, alinhada à grade para não borrar a retícula. */
+function sheetInPixels() {
   const ppcm = core.DPI / 2.54;
-  const bandHeight = 256;
-  const band = document.createElement('canvas');
-  band.width = width;
-  band.height = bandHeight;
-  const g = band.getContext('2d', { willReadFrequently: true });
-  g.imageSmoothingQuality = 'high';
-  const jobs = state.pieces.map((p) => {
+  const pieces = state.pieces.map((p) => {
     const art = artOf(p);
     const box = boxOf(p);
-    return { box, rot: (p.rot * Math.PI) / 180, w: art.w * ppcm, h: art.w * art.ratio * ppcm, img: assets.get(art.id).work };
+    const { work } = assets.get(art.id);
+    const turned = p.rot % 180 !== 0;
+    let w = Math.max(1, Math.round(box.w * ppcm));
+    let h = Math.max(1, Math.round(box.h * ppcm));
+    const [iw, ih] = turned ? [work.height, work.width] : [work.width, work.height];
+    const exact = Math.abs(iw - w) <= 1 && Math.abs(ih - h) <= 1;
+    if (exact) [w, h] = [iw, ih];
+    return {
+      name: art.name,
+      img: work,
+      crisp: exact || Boolean(art.ht),
+      x: Math.round(box.x * ppcm),
+      y: Math.round(box.y * ppcm),
+      w,
+      h,
+      rot: p.rot,
+    };
   });
+  return { width: core.cmToPx(state.sheetW), height: core.cmToPx(sheetLength()), dpi: core.DPI, pieces };
+}
+
+/** Só uma arte, com os pixels dela e o DPI que dá o tamanho escolhido. */
+function renderOne(art) {
+  const { work } = assets.get(art.id);
+  const g = work.getContext('2d');
   return core.encodePng({
-    width,
-    height,
-    bandHeight,
-    onProgress,
-    drawBand: async (y, h) => {
-      await new Promise((ok) => setTimeout(ok)); // deixa a tela respirar
-      g.setTransform(1, 0, 0, 1, 0, 0);
-      g.clearRect(0, 0, width, bandHeight);
-      for (const { box, rot, w, h: ih, img } of jobs) {
-        if ((box.y + box.h) * ppcm < y || box.y * ppcm > y + h) continue;
-        g.setTransform(1, 0, 0, 1, (box.x + box.w / 2) * ppcm, (box.y + box.h / 2) * ppcm - y);
-        g.rotate(rot);
-        g.drawImage(img, -w / 2, -ih / 2, w, ih);
-      }
-      return g.getImageData(0, 0, width, h).data;
-    },
+    width: work.width,
+    height: work.height,
+    dpi: (work.width * 2.54) / art.w,
+    drawBand: (y, h) => g.getImageData(0, y, work.width, h).data,
   });
+}
+
+const artFile = (art) => {
+  const safe = art.name.replace(/[^\p{L}\p{N}_-]+/gu, '-').slice(0, 60) || 'arte';
+  return `${safe}-${fmt(art.w)}x${fmt(art.w * art.ratio)}cm`;
+};
+
+async function build(format, onProgress) {
+  const sheet = sheetInPixels();
+  const base = `folha-dtf-${fmt(state.sheetW)}x${fmt(sheetLength())}cm`;
+  if (format === 'png') {
+    const blob = await core.encodePng({ ...sheet, drawBand: formats.painter(sheet.pieces, sheet), onProgress });
+    return [blob, `${base}-300dpi.png`];
+  }
+  if (format === 'psd') {
+    const { blob, ext } = await formats.toPsd(sheet, onProgress);
+    return [blob, `${base}.${ext}`];
+  }
+  if (format === 'pdf') return [await formats.toPdf(sheet, onProgress), `${base}.pdf`];
+  if (format === 'tiff') return [await formats.toTiff(sheet, onProgress), `${base}.tif`];
+  if (format === 'jpg') {
+    const shirt = $('shirt').value;
+    return [await formats.toJpg(sheet, shirt === 'none' ? '#ffffff' : shirt), `${base}-aprovacao.jpg`];
+  }
+  const files = [];
+  for (const art of state.arts) {
+    const qty = state.pieces.filter((p) => p.art === art.id).length;
+    let name = `${artFile(art)}-${qty}un`;
+    while (files.some((f) => f.name === `${name}.png`)) name += '-b';
+    files.push({ name: `${name}.png`, blob: await renderOne(art) });
+    onProgress(files.length / state.arts.length);
+  }
+  return [await formats.toZip(files), `${base}-artes.zip`];
 }
 
 async function deliver(blob, filename) {
@@ -579,30 +849,54 @@ async function deliver(blob, filename) {
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
 
-$('save').addEventListener('click', async () => {
+function failure(err) {
+  if (err?.code === 'declined') return 'Download cancelado.';
+  if (/extension/.test(err?.code)) return 'Esta prévia não baixa este formato. No site publicado ele funciona.';
+  return `Não consegui gerar o arquivo. ${err?.message ?? ''}`;
+}
+
+$('saveOne').addEventListener('click', async () => {
+  const art = artOf(current());
+  $('saveOne').disabled = true;
+  notice();
+  try {
+    await deliver(await renderOne(art), `${artFile(art)}.png`);
+  } catch (err) {
+    notice(failure(err));
+  } finally {
+    $('saveOne').disabled = false;
+  }
+});
+
+$('save').addEventListener('click', () => {
   if (findProblems().outside) {
     notice('Há arte fora do filme. Diminua a arte marcada em vermelho ou aumente a largura do filme.');
     $('notice').scrollIntoView({ block: 'center' });
     return;
   }
+  const troubled = state.arts.filter((a) => worst(checksFor(a)) === 'bad').map((a) => a.name);
+  $('outNote').textContent = troubled.length ? `A análise achou problema em: ${troubled.join(', ')}.` : '';
+  $('out').showModal();
+});
+$('outClose').addEventListener('click', () => $('out').close());
+$('out').addEventListener('cancel', (e) => busy && e.preventDefault());
+
+$('formats').addEventListener('click', async (e) => {
+  const format = e.target.closest('button')?.dataset.format;
+  if (!format || busy) return;
   busy = true;
-  const label = $('save').textContent;
-  $('save').disabled = true;
-  document.querySelector('main').inert = true;
-  document.querySelector('header').inert = true;
-  notice();
+  const buttons = $('out').querySelectorAll('button');
+  for (const b of buttons) b.disabled = true;
   try {
-    const blob = await renderPng((f) => ($('save').textContent = `Gerando ${Math.round(f * 100)}%`));
-    const name = `folha-dtf-${fmt(state.sheetW)}x${fmt(sheetLength())}cm-300dpi.png`;
+    $('outNote').textContent = 'Gerando…';
+    const [blob, name] = await build(format, (f) => ($('outNote').textContent = `Gerando ${Math.round(f * 100)}%`));
     await deliver(blob, name);
-    notice(`${name} gerado, com ${fmt(blob.size / 1048576)} MB.`);
+    $('outNote').textContent = `${name} gerado, com ${fmt(blob.size / 1048576)} MB.`;
   } catch (err) {
-    notice(err?.code === 'declined' ? 'Download cancelado.' : `Não consegui gerar o arquivo. ${err?.message ?? ''}`);
+    $('outNote').textContent = failure(err);
   } finally {
     busy = false;
-    $('save').textContent = label;
-    document.querySelector('main').inert = false;
-    document.querySelector('header').inert = false;
+    for (const b of buttons) b.disabled = false;
     draw();
   }
 });
@@ -614,11 +908,12 @@ async function start() {
   const saved = await loadProject();
   if (saved) {
     try {
-      for (const { id, blob, flat } of saved.arts) {
+      for (const { id, blob, flat, opaque } of saved.arts) {
         const bmp = await createImageBitmap(blob);
-        assets.set(id, { original: toCanvas(bmp, bmp.width, bmp.height), blob, flat });
+        assets.set(id, { original: toCanvas(bmp, bmp.width, bmp.height), blob, flat, opaque });
       }
-      state = saved.state;
+      state = { ...state, ...saved.state };
+      state.arts = state.arts.map((a) => ({ ...UNTOUCHED, ...a }));
       state.arts.forEach(process);
       refresh();
       return;

@@ -72,7 +72,7 @@ const word = () =>
   });
 
 export const samples = () => [
-  { name: 'Pôr do sol', canvas: sun(), w: 20, qty: 2, bg: true },
-  { name: 'Raio', canvas: bolt(), w: 9, qty: 4 },
-  { name: 'Bora', canvas: word(), w: 26, qty: 2 },
+  { name: 'Pôr do sol', canvas: sun(), w: 20, qty: 2, prep: { settings: { bg: true }, done: ['Fundo liso removido.'] } },
+  { name: 'Raio', canvas: bolt(), w: 9, qty: 4, prep: { settings: {}, done: [] } },
+  { name: 'Bora', canvas: word(), w: 26, qty: 2, prep: { settings: {}, done: [] } },
 ];

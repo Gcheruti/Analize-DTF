@@ -3,8 +3,10 @@
 Editor de folhas para impressão DTF que roda inteiro no navegador. As imagens não saem do aparelho.
 
 - `index.html`, `css/`, `js/`: o site. São arquivos estáticos, sem etapa de build.
-- `js/core.js`: medidas, encaixe, remoção de fundo e geração do PNG.
-- `js/app.js`: a tela. `js/store.js`: gravação local. `js/samples.js`: artes de exemplo.
+- `js/core.js`: análise da arte, medidas, encaixe, remoção de fundo e geração do PNG.
+- `js/auto.js`: preparo automático, que escolhe os ajustes conforme a imagem.
+- `js/formats.js`: arquivos de saída (PSD, PDF, TIFF, ZIP, JPG).
+- `js/app.js`: a tela. `js/analyze-worker.js`: roda a análise fora da tela principal. `js/lens.js`: a arte de perto, com problemas marcados. `js/store.js`: gravação local. `js/samples.js`: artes de exemplo.
 
 ## Rodar
 
@@ -19,5 +21,7 @@ Aponte qualquer hospedagem de arquivos estáticos para esta pasta, sem comando d
 
 - A remoção de fundo serve para fundo liso. Fotos precisam de um modelo de IA, ainda não incluído.
 - Aceita PNG, JPG e WebP. Imagens acima de 16 megapixels são reduzidas.
-- A camada de branco não é gerada; o PNG sai transparente.
+- A camada de branco não é gerada; os arquivos saem transparentes, e o programa da impressora (RIP) cria o branco.
+- CDR é um formato fechado da Corel. O PDF abre no CorelDRAW e pode ser salvo como CDR lá.
+- Folhas com mais de 2,54 m saem em PSB, o PSD para arquivos grandes.
 - A folha fica salva só no navegador em que foi feita.
