@@ -1,0 +1,100 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<title>Folha DTF</title>
+<meta name="claude:search" content="Editor de folhas para impressão DTF. A pessoa envia artes, remove o fundo liso, define tamanho e quantidade, encaixa tudo no rolo de filme e baixa um PNG transparente em 300 DPI. Tela ciano com um rolo de filme e um painel de ajustes. Também conhecido como gang sheet builder ou montador de folha DTF.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@75..125,400..800&display=swap">
+<link rel="stylesheet" href="css/site.css">
+</head>
+<body>
+<header>
+  <h1>Folha DTF</h1>
+  <div class="tools">
+    <button id="undo" type="button" aria-label="Desfazer" title="Desfazer (Ctrl+Z)"><svg viewBox="0 0 24 24"><path d="M9 5 4 10l5 5M4 10h10a6 6 0 0 1 0 12h-3"/></svg></button>
+    <button id="redo" type="button" aria-label="Refazer" title="Refazer (Ctrl+Shift+Z)"><svg viewBox="0 0 24 24"><path d="m15 5 5 5-5 5M20 10H10a6 6 0 0 0 0 12h3"/></svg></button>
+    <button id="add" type="button" class="main">Enviar artes</button>
+    <input id="file" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+  </div>
+</header>
+
+<main>
+  <section class="desk" aria-label="Folha">
+    <div class="deskbar">
+      <button id="pack" type="button">Encaixar tudo</button>
+      <label>Ver sobre
+        <select id="shirt">
+          <option value="none">transparente</option>
+          <option value="#ffffff">branco</option>
+          <option value="#141414">preto</option>
+          <option value="#8a8d91">cinza</option>
+          <option value="#c4161c">vermelho</option>
+          <option value="#1b3a8a">azul</option>
+        </select>
+      </label>
+      <span class="zoom">
+        <button id="zoomOut" type="button" aria-label="Diminuir zoom">−</button>
+        <button id="zoomIn" type="button" aria-label="Aumentar zoom">+</button>
+      </span>
+    </div>
+    <div class="view" id="view" tabindex="0" aria-label="Área da folha, role para ver tudo">
+      <div class="film" id="film">
+        <div class="roll" aria-hidden="true"></div>
+        <div class="sheet" id="sheet"></div>
+      </div>
+    </div>
+  </section>
+
+  <aside aria-label="Ajustes">
+    <p id="notice" role="status" hidden></p>
+
+    <section id="artPanel" hidden>
+      <h2 id="artName"></h2>
+      <p id="quality"></p>
+      <div class="row3">
+        <label>Largura (cm)<input id="artW" inputmode="decimal" autocomplete="off"></label>
+        <label>Altura (cm)<input id="artH" inputmode="decimal" autocomplete="off"></label>
+        <label>Cópias<input id="artQty" inputmode="numeric" autocomplete="off"></label>
+      </div>
+      <label class="check"><input id="bgOn" type="checkbox"> Remover fundo liso</label>
+      <div id="bgMore" hidden>
+        <label>Tolerância de cor<input id="bgTol" type="range" min="4" max="120"></label>
+        <label class="check"><input id="bgHoles" type="checkbox"> Limpar também as áreas internas da mesma cor</label>
+      </div>
+      <label class="check"><input id="solid" type="checkbox"> Contorno firme, sem semitransparência</label>
+      <div class="row3">
+        <button id="turn" type="button">Girar 90°</button>
+        <button id="dup" type="button">Duplicar</button>
+        <button id="del" type="button">Excluir</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>Artes</h2>
+      <p id="sampleNote" hidden>Artes de exemplo. Elas saem quando você enviar a primeira arte sua.</p>
+      <ul id="arts"></ul>
+    </section>
+
+    <section>
+      <h2>Filme</h2>
+      <div class="row2">
+        <label>Largura do filme (cm)
+          <input id="sheetW" inputmode="decimal" autocomplete="off" list="widths">
+          <datalist id="widths"><option value="28"><option value="30"><option value="57"><option value="58"><option value="60"></datalist>
+        </label>
+        <label>Espaço entre artes (cm)<input id="gap" inputmode="decimal" autocomplete="off"></label>
+      </div>
+      <label class="check"><input id="rotate" type="checkbox"> Girar artes para economizar filme</label>
+      <button id="clear" type="button" class="quiet">Começar folha vazia</button>
+    </section>
+  </aside>
+</main>
+
+<footer>
+  <p><strong id="size"></strong><span id="usage"></span></p>
+  <button id="save" type="button" class="main">Baixar PNG em 300 DPI</button>
+</footer>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
