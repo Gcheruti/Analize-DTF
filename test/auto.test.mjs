@@ -103,7 +103,7 @@ test('pegar uma cor informa quanto da arte mudou, e a paleta começa pela cor ma
   for (let i = 0; i < 100; i++) data.set(i < 70 ? [20, 20, 30, 255] : [220, 40, 40, 255], i * 4);
   const art = () => ({ data: data.slice(), width: 10, height: 10 });
   assert.equal(palette(art()).length, 2);
-  const red = { mode: 'drop', color: '#dc2828', tolerance: 20 };
+  const red = { mode: 'drop', color: [220, 40, 40], tolerance: 20 };
   assert.ok(Math.abs(pickColor(art(), red) - 0.3) < 0.01);
-  assert.equal(pickColor(art(), { ...red, color: '#00ff00' }), 0);
+  assert.equal(pickColor(art(), { ...red, color: [0, 255, 0] }), 0);
 });
