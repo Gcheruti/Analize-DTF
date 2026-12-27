@@ -123,8 +123,15 @@ function setView(next) {
   draw();
 }
 
-/** Abre a lente. `problems` traz dois canvas com as marcas, do tamanho da arte. */
-export function openLens(data, title, startView) {
+/**
+ * Abre a lente. `problems` traz dois canvas com as marcas, do tamanho da arte.
+ * `found` diz quais problemas existem, para a legenda só falar deles.
+ */
+export function openLens(data, title, startView, found) {
+  $('keyFine').hidden = !found.fine;
+  $('keyFine').textContent = `Fino demais: menos de ${found.mm} mm, pode não fixar`;
+  $('keySemi').hidden = !found.semi;
+  $('keyNone').hidden = found.fine || found.semi;
   art = data;
   $('lensTitle').textContent = title;
   $('lensPixel').textContent = 'Toque na arte para ver a cor e a opacidade do pixel.';

@@ -17,7 +17,7 @@ const fmt = (n, digits = 1) => n.toLocaleString('pt-BR', { maximumFractionDigits
 // `state` é JSON puro, o que torna desfazer e salvar simples.
 // Os pixels ficam em `assets`, por id de arte.
 // `sheetH` nulo é rolo: o comprimento acompanha as artes.
-let state = { sheetW: 57, sheetH: null, gap: 0.5, fine: 0.5, mark: '#0057ff', rotate: true, auto: true, prepare: true, tee: { color: '#141414', size: 'M' }, samples: false, arts: [], pieces: [] };
+let state = { sheetW: 57, sheetH: null, gap: 0.5, fine: 0.5, mark: '#0057ff', rotate: true, auto: true, prepare: true, tee: { color: '#141414', size: 'M', chest: 53 }, samples: false, arts: [], pieces: [] };
 const assets = new Map();
 let selected = null; // id da peça
 let zoom = 1;
@@ -38,6 +38,12 @@ const roomFor = (ratio) => {
   const w = state.sheetW - 2 * state.gap;
   return state.sheetH ? Math.min(w, (state.sheetH - 2 * state.gap) / ratio) : w;
 };
+
+/** Recado curto sobre a folha, para quem está olhando a arte. */
+function pill(text = '') {
+  $('pill').textContent = text;
+  $('pill').hidden = !text;
+}
 
 function notice(text = '') {
   $('notice').textContent = text;
@@ -104,7 +110,8 @@ function correct(art, asset) {
   const img = pixels(asset.original);
   const mm = art.s / 10;
   if (art.bg) core.removeFlatBackground(img, { tolerance: art.tol, holes: art.holes });
-  if (art.knock) core.pickColor(img, { mode: art.knock, color: rgb(art.knockColor), tolerance: art.knockTol });
+  asset.knocked = null;
+  if (art.knock) asset.knocked = core.pickColor(img, { mode: art.knock, color: rgb(art.knockColor), tolerance: art.knockTol });
   core.adjustColor(img, art);
   if (art.solid) core.cleanAlpha(img, { mode: art.mode, cut: art.cut });
   if (art.specks) core.removeSpecks(img, art.specks * mm);
@@ -215,6 +222,7 @@ async function addFiles(files) {
   if (!list.length || busy) return;
   busy = true;
   notice('Preparando as artes…');
+  pill('Preparando as artes…');
   const ready = [];
   const problems = [];
   for (const file of list) {
@@ -244,6 +252,7 @@ async function addFiles(files) {
       selected = state.pieces.find((p) => p.art === last.id).id;
     });
   }
+  pill();
   notice(problems.join(' '));
 }
 
@@ -316,11 +325,11 @@ function checksFor(art) {
     dpi >= 250
       ? ['ok', `${dpi} DPI`, 'Boa resolução neste tamanho.']
       : dpi >= 150
-        ? ['warn', `${dpi} DPI`, `Pode perder nitidez. Em 300 DPI, esta arte tem ${best}.`]
-        : ['bad', `${dpi} DPI`, `Vai sair borrada. Em 300 DPI, esta arte tem ${best}.`],
+        ? ['warn', `${dpi} DPI`, `Pode perder nitidez. Para chegar a 300 DPI, reduza a arte para ${best}.`]
+        : ['bad', `${dpi} DPI`, `Vai sair borrada neste tamanho. Para chegar a 300 DPI, reduza a arte para ${best}.`],
     ['ok', `${fmt(art.w)} × ${fmt(art.w * art.ratio)} cm impressos`, `Arquivo com ${width} × ${height} pixels, já sem as margens vazias.${art.fileDpi ? ` O DPI gravado nele é ${art.fileDpi}.` : ''}`],
     vazada(art)
-      ? ['ok', 'Fundo vazado pela retícula', 'O que tem a cor da camiseta não será impresso.']
+      ? ['ok', 'Fundo vazado pelo halftone', 'O que tem a cor da camiseta não será impresso.']
       : asset.flat && !art.bg
       ? ['bad', 'Fundo liso', 'O fundo seria impresso junto. Marque "Remover fundo liso".']
       : asset.opaque && !art.bg
@@ -331,7 +340,7 @@ function checksFor(art) {
   if (report?.key !== reportKey(art)) return [...list, ['wait', 'Analisando detalhes…', '']];
   list.push(
     art.ht
-      ? ['ok', 'Retícula aplicada', `Pontos sólidos de ${fmt(art.lpi)} LPI, sem semitransparência.`]
+      ? ['ok', 'Halftone aplicado', `Pontos sólidos de ${fmt(art.lpi)} LPI, sem semitransparência.`]
       : report.semi > 0.002
       ? [report.semi > 0.05 ? 'bad' : 'warn', `Semitransparência em ${percent(report.semi)} da arte`, 'Sombras e degradês podem sair com branco aparente.']
       : ['ok', 'Sem semitransparência', 'Não há sombras nem degradês transparentes.'],
@@ -441,6 +450,7 @@ function setIfIdle(id, value) {
 }
 
 function draw() {
+  pill();
   drawSheet();
   drawArts();
   drawArtPanel();
@@ -459,6 +469,30 @@ function draw() {
   $('save').disabled = busy || !state.pieces.length;
   $('pack').disabled = !state.pieces.length;
   for (const b of document.querySelectorAll('[data-needs]')) b.disabled = !current();
+}
+
+/** Cor da camiseta para a qual a arte foi preparada, ou null se tanto faz. */
+function groundOf(art) {
+  if (vazada(art)) return art.shirt;
+  if (art.knock === 'drop' && isGround(art.knockColor)) return art.knockColor;
+  if (!art.bg) return null;
+  const asset = assets.get(art.id);
+  asset.ground ??= toHex(core.borderColor(pixels(asset.original))?.color ?? [255, 255, 255]);
+  return Math.max(...rgb(asset.ground)) < 80 ? asset.ground : null;
+}
+
+/** No automático, mostra a folha na cor da camiseta. No xadrez, uma arte vazada parece estragada. */
+function sheetGround() {
+  const v = $('shirt').value;
+  if (v !== 'auto') return v;
+  const first = current() ? [artOf(current())] : state.arts;
+  return first.map(groundOf).find(Boolean) ?? 'none';
+}
+
+function paintGround() {
+  const v = sheetGround();
+  $('sheet').classList.toggle('none', v === 'none');
+  $('sheet').style.background = v === 'none' ? '' : v;
 }
 
 function drawSheet() {
@@ -486,7 +520,7 @@ function drawSheet() {
         height: `${(box.h / H) * 100}%`,
       });
       const img = document.createElement('img');
-      img.src = assets.get(art.id).url;
+      img.src = sharpUrl(art);
       img.alt = '';
       img.draggable = false;
       Object.assign(img.style, {
@@ -509,13 +543,15 @@ function drawSheet() {
   if (!state.pieces.length) {
     const p = document.createElement('p');
     p.className = 'empty';
-    p.textContent = 'Envie suas artes para montar a folha.';
+    p.textContent = 'Abra suas artes para montar a folha.';
     sheet.append(p);
   }
   if (hadFocus && selected) sheet.querySelector('.on')?.focus({ preventScroll: true });
 
+  paintGround();
   drawRulers(W, H);
   fitView();
+  sharpenSoon();
   $('size').textContent = `${fmt(W)} × ${fmt(length)} cm`;
   const area = state.pieces.reduce((sum, p) => sum + boxOf(p).w * boxOf(p).h, 0);
   $('usage').textContent = outside
@@ -597,9 +633,38 @@ const showValue = (el) => {
   document.querySelector(`output[for="${el.id}"]`).textContent = `${fmt(Number(el.value))}${el.dataset.unit ?? ''}`;
 };
 
+const toHex = (color) => `#${color.map((c) => c.toString(16).padStart(2, '0')).join('')}`;
+
+/** Cores da própria arte, para não ter de adivinhar qual tirar. */
+function drawPalette(art, asset) {
+  if (!art.knock) return;
+  asset.palette ??= core.palette(pixels(asset.original)).map(toHex);
+  $('palette').replaceChildren(
+    ...asset.palette.map((color) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'dye';
+      b.dataset.color = color;
+      b.style.setProperty('--dye', color);
+      b.setAttribute('aria-label', `Usar a cor ${color}`);
+      b.setAttribute('aria-pressed', art.knockColor === color);
+      return b;
+    }),
+  );
+  const { knocked } = asset;
+  $('knockNote').classList.toggle('low', knocked < 0.001);
+  $('knockNote').textContent =
+    knocked < 0.001
+      ? 'Nada mudou: a arte não tem esta cor. Pegue a cor na arte ou aumente a tolerância.'
+      : art.knock === 'drop'
+        ? `Saiu ${percent(knocked)} da arte.`
+        : `Ficou só ${percent(knocked)} da arte.`;
+}
+
 function drawArtPanel() {
   const piece = current();
   $('artPanel').hidden = !piece;
+  $('noArt').hidden = Boolean(piece) || !state.pieces.length;
   if (!piece) return;
   const art = artOf(piece);
   const asset = assets.get(art.id);
@@ -627,17 +692,18 @@ function drawArtPanel() {
   $('outColor').value = art.outColor;
   $('shape').value = art.shape;
   $('recipe').value = art.recipe ?? 'auto';
-  const used = [
-    art.bg || art.specks,
-    art.knock,
-    art.black || art.white < 255 || art.sat || art.sharp,
-    art.thick || art.outline || art.glow,
-    art.frame || art.rough || art.wear,
-    art.vent,
-    art.solid,
-    art.ht,
-  ];
-  document.querySelectorAll('.group').forEach((el, i) => el.classList.toggle('used', Boolean(used[i])));
+  const used = {
+    clean: art.bg || art.specks,
+    knock: art.knock,
+    color: art.black || art.white < 255 || art.sat || art.sharp,
+    edge: art.thick || art.outline || art.glow,
+    wear: art.frame || art.rough || art.wear,
+    vent: art.vent,
+    solid: art.solid,
+    ht: art.ht,
+  };
+  for (const el of document.querySelectorAll('.group')) el.classList.toggle('used', Boolean(used[el.dataset.group]));
+  drawPalette(art, asset);
   $('toAll').hidden = state.arts.length < 2;
   $('ht').value = art.ht;
   $('htMore').hidden = !art.ht;
@@ -665,11 +731,19 @@ function drawArtPanel() {
       const small = document.createElement('small');
       small.textContent = text;
       box.append(b, small);
+      if (/^(Detalhes finos em|Semitransparência em)/.test(title)) {
+        const see = document.createElement('button');
+        see.type = 'button';
+        see.textContent = 'Ver onde';
+        see.addEventListener('click', () => inspect('problems'));
+        box.append(see);
+      }
       li.append(box);
       return li;
     }),
   );
   $('fitSheet').hidden = !(art.w > roomFor(art.ratio) + 0.05);
+  $('fit300').textContent = `Reduzir para 300 DPI (${fmt((asset.base.width * 2.54) / core.DPI)} cm de largura)`;
   $('fit300').hidden = core.effectiveDpi(asset.base.width, art.w) >= 250;
 }
 
@@ -700,7 +774,7 @@ const problemLayers = () => ({
   semi: marks(lensMap.map, lensMap.halftone ? -1 : core.SEMI, rgb(state.mark), lensMap.base),
 });
 
-$('inspect').addEventListener('click', async () => {
+async function inspect(view) {
   const art = artOf(current());
   const { work, base, original, crop } = assets.get(art.id);
   $('inspect').disabled = true;
@@ -708,8 +782,9 @@ $('inspect').addEventListener('click', async () => {
   $('inspect').disabled = false;
   lensMap = { map, base, halftone: Boolean(art.ht) };
   $('markColor').value = state.mark;
-  openLens({ after: work, before: original, crop, scale: work.width / base.width, problems: problemLayers() }, art.name, (semi && !art.ht) || fine ? 'problems' : 'after');
-});
+  openLens({ after: work, before: original, crop, scale: work.width / base.width, problems: problemLayers() }, art.name, view, { fine: fine > 0.001, semi: semi > 0.002 && !art.ht, mm: fmt(state.fine, 2) });
+}
+$('inspect').addEventListener('click', () => inspect('compare'));
 $('markColor').addEventListener('change', () => {
   state.mark = $('markColor').value;
   setProblems(problemLayers());
@@ -718,6 +793,9 @@ $('markColor').addEventListener('change', () => {
 
 /* ---------- camiseta ---------- */
 
+const alike = (a, b) => Math.max(...rgb(a).map((c, k) => Math.abs(c - rgb(b)[k]))) < 48;
+/** Cor que costuma ser da camiseta: bem escura ou bem clara. */
+const isGround = (hex) => Math.max(...rgb(hex)) < 80 || Math.min(...rgb(hex)) > 200;
 const selectedArt = () => (current() ? artOf(current()) : null);
 const teeApi = {
   art: selectedArt,
@@ -729,7 +807,8 @@ const teeApi = {
   place: (at) => commit(() => (selectedArt().tee = at)),
   applyRecipe: useRecipe,
   // A cor que a retícula ou a cor vazada tiram pode seguir a da camiseta mostrada.
-  canMatch: (art, color) => (vazada(art) && art.shirt !== color) || (art.knock === 'drop' && art.knockColor !== color),
+  // Tons quase iguais, como preto e quase preto, não contam como cor diferente.
+  canMatch: (art, color) => (vazada(art) && !alike(art.shirt, color)) || (art.knock === 'drop' && isGround(art.knockColor) && !alike(art.knockColor, color)),
   match: (color) =>
     commit(() => {
       const art = selectedArt();
@@ -792,6 +871,7 @@ function dragCorner(e, el, corner) {
 $('sheet').addEventListener('pointerdown', (e) => {
   const el = e.target.closest('.piece');
   if (!el || e.button) return;
+  if (picking) return;
   if (e.target.dataset.corner) return dragCorner(e, el, e.target.dataset.corner);
   // No toque, o primeiro toque seleciona, para a folha continuar rolando com o dedo.
   if (e.pointerType !== 'mouse' && el.dataset.id !== selected) return;
@@ -804,7 +884,7 @@ $('sheet').addEventListener('pointerdown', (e) => {
   const move = (ev) => {
     const dx = ev.clientX - start.x;
     const dy = ev.clientY - start.y;
-    if (!moved && Math.hypot(dx, dy) < 5) return;
+    if (pinch || (!moved && Math.hypot(dx, dy) < 5)) return;
     moved = true;
     moveTo(piece, start.px + dx * cm, start.py + dy * cm);
     el.style.left = `${(piece.x * 100) / state.sheetW}%`;
@@ -825,6 +905,7 @@ $('sheet').addEventListener('pointerdown', (e) => {
 
 $('sheet').addEventListener('click', (e) => {
   const id = e.target.closest('.piece')?.dataset.id ?? null;
+  if (!id && panned) return (panned = false); // só moveu a folha: a escolha continua
   if (id === selected) return;
   selected = id;
   draw();
@@ -925,12 +1006,13 @@ const tweak = (id, read) =>
   $(id).addEventListener('change', () => {
     const { id: art } = artOf(current());
     const change = { ...read($(id)), tuned: true };
-    $('usage').textContent = 'Aplicando…';
+    pill('Aplicando…');
     // Dá tempo de a tela mostrar o aviso antes do cálculo.
     setTimeout(() => {
       const target = state.arts.find((a) => a.id === art);
       if (target) commit(() => retouch(target, change));
-    }, 20);
+      else pill();
+    }, 30);
   });
 tweak('bgOn', (el) => ({ bg: el.checked }));
 tweak('bgTol', (el) => ({ tol: Number(el.value) }));
@@ -940,7 +1022,15 @@ for (const id of SLIDERS) {
   tweak(id, (el) => ({ [id]: Number(el.value) }));
   $(id).addEventListener('input', () => showValue($(id)));
 }
-for (const id of CHOICES) tweak(id, (el) => ({ [id]: id === 'wearSize' ? Number(el.value) : el.value }));
+for (const id of CHOICES) {
+  tweak(id, (el) => {
+    const change = { [id]: id === 'wearSize' ? Number(el.value) : el.value };
+    // Ao ligar, começa pela cor que mais aparece, e não por uma que talvez nem exista na arte.
+    const art = artOf(current());
+    if (id === 'knock' && el.value && !art.knock) change.knockColor = toHex(core.palette(pixels(assets.get(art.id).original), { count: 1 })[0] ?? [0, 0, 0]);
+    return change;
+  });
+}
 tweak('thick', (el) => ({ thick: el.checked }));
 tweak('outColor', (el) => ({ outColor: el.value }));
 tweak('shape', (el) => ({ shape: el.value }));
@@ -961,7 +1051,7 @@ $('autoOn').addEventListener('change', () => commit(() => (state.prepare = $('au
 async function useRecipe(recipe) {
   const { id, s: scale } = artOf(current());
   $('autoRedo').disabled = true;
-  $('usage').textContent = 'Aplicando…';
+  pill('Aplicando…');
   const prep = applyRecipe(recipe, await prepare(assets.get(id).original, scale));
   $('autoRedo').disabled = false;
   const art = state.arts.find((a) => a.id === id);
@@ -970,7 +1060,7 @@ async function useRecipe(recipe) {
 $('autoRedo').addEventListener('click', () => useRecipe($('recipe').value));
 $('toAll').addEventListener('click', () => {
   const { id } = artOf(current());
-  $('usage').textContent = 'Aplicando…';
+  pill('Aplicando…');
   setTimeout(() => {
     const from = state.arts.find((a) => a.id === id);
     const copy = Object.fromEntries(Object.keys(UNTOUCHED).map((k) => [k, from[k]]));
@@ -1026,17 +1116,180 @@ $('arts').addEventListener('click', (e) => {
   selected = state.pieces.find((p) => p.art === id).id;
   draw();
 });
-$('shirt').addEventListener('change', () => {
-  const v = $('shirt').value;
-  $('sheet').classList.toggle('none', v === 'none');
-  $('sheet').style.background = v === 'none' ? '' : v;
-});
-const setZoom = (z) => {
-  zoom = Math.max(0.5, Math.min(4, z));
+$('shirt').addEventListener('change', paintGround);
+
+/* ---------- zoom da folha ---------- */
+
+/** Muda o zoom mantendo parado o ponto (x, y) da tela. Sem ponto, usa o centro da área. */
+function setZoom(z, x, y) {
+  const view = $('view');
+  const area = view.getBoundingClientRect();
+  x ??= area.left + area.width / 2;
+  y ??= area.top + area.height / 2;
+  const before = $('sheet').getBoundingClientRect();
+  const fx = (x - before.left) / before.width;
+  const fy = (y - before.top) / before.height;
+  zoom = Math.max(0.5, Math.min(16, z));
   $('film').style.setProperty('--zoom', zoom);
+  const after = $('sheet').getBoundingClientRect();
+  view.scrollLeft += after.left + fx * after.width - x;
+  view.scrollTop += after.top + fy * after.height - y;
+  $('zoomText').textContent = `${Math.round(zoom * 100)}%`;
+  sharpenSoon();
+}
+$('zoomIn').addEventListener('click', () => setZoom(zoom * 1.4));
+$('zoomOut').addEventListener('click', () => setZoom(zoom / 1.4));
+$('zoomSheet').addEventListener('click', () => {
+  setZoom(1);
+  $('view').scrollTo(0, 0);
+});
+/** Aproxima até a arte escolhida encher a área. */
+$('zoomArt').addEventListener('click', () => {
+  const view = $('view').getBoundingClientRect();
+  const el = $('sheet').querySelector('.on').getBoundingClientRect();
+  setZoom(zoom * Math.min((view.width - 50) / el.width, (view.height - 50) / el.height));
+  const now = $('sheet').querySelector('.on').getBoundingClientRect();
+  $('view').scrollLeft += now.left + now.width / 2 - view.left - view.width / 2;
+  $('view').scrollTop += now.top + now.height / 2 - view.top - view.height / 2;
+});
+$('view').addEventListener(
+  'wheel',
+  (e) => {
+    if (e.shiftKey) return; // Shift e roda andam de lado, como nos outros programas
+    e.preventDefault();
+    setZoom(zoom * Math.exp(-(e.deltaMode ? e.deltaY * 30 : e.deltaY) / 500), e.clientX, e.clientY);
+  },
+  { passive: false },
+);
+// Mouse: arrastar fora das artes move a folha.
+let panned = false;
+$('view').addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse' || e.button > 1 || picking || (e.button === 0 && e.target.closest('.piece'))) return;
+  const view = $('view');
+  const box = view.getBoundingClientRect();
+  if (e.clientX > box.left + view.clientWidth || e.clientY > box.top + view.clientHeight) return; // barra de rolagem
+  e.preventDefault();
+  const from = { x: e.clientX + view.scrollLeft, y: e.clientY + view.scrollTop };
+  panned = false;
+  const move = (ev) => {
+    panned ||= Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) > 4;
+    view.scrollTo(from.x - ev.clientX, from.y - ev.clientY);
+  };
+  window.addEventListener('pointermove', move);
+  window.addEventListener('pointerup', () => window.removeEventListener('pointermove', move), { once: true });
+});
+// Toque: dois dedos aproximam.
+let pinch = null;
+const spread = ([a, b]) => ({ gap: Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY), x: (a.clientX + b.clientX) / 2, y: (a.clientY + b.clientY) / 2 });
+$('view').addEventListener('touchstart', (e) => (pinch = e.touches.length === 2 ? { ...spread(e.touches), zoom } : null), { passive: true });
+$('view').addEventListener(
+  'touchmove',
+  (e) => {
+    if (!pinch || e.touches.length !== 2) return;
+    e.preventDefault();
+    const now = spread(e.touches);
+    $('view').scrollLeft -= now.x - pinch.x;
+    $('view').scrollTop -= now.y - pinch.y;
+    Object.assign(pinch, { x: now.x, y: now.y });
+    setZoom((pinch.zoom * now.gap) / pinch.gap, now.x, now.y);
+  },
+  { passive: false },
+);
+$('view').addEventListener('touchend', (e) => {
+  if (!e.touches.length) pinch = null;
+});
+
+// A folha usa miniaturas. De perto, elas são trocadas pela arte em alta.
+function sharpUrl(art) {
+  const asset = assets.get(art.id);
+  return asset.sharp?.key === asset.finalKey ? asset.sharp.url : asset.url;
+}
+let sharpTimer;
+function sharpenSoon() {
+  clearTimeout(sharpTimer);
+  sharpTimer = setTimeout(async () => {
+    const cm = $('sheet').getBoundingClientRect().width / state.sheetW;
+    for (const art of state.arts) {
+      const asset = assets.get(art.id);
+      const { work, finalKey: key, sharp } = asset;
+      const side = Math.max(work.width, work.height);
+      const shown = cm * art.w * Math.max(1, art.ratio) * (window.devicePixelRatio || 1);
+      if (side <= 900 || shown < 1100 || sharp?.key === key) continue;
+      const blob = await new Promise((ok) => work.toBlob(ok));
+      if (!blob || asset.finalKey !== key || !assets.has(art.id)) continue;
+      if (asset.sharp) URL.revokeObjectURL(asset.sharp.url);
+      asset.sharp = { key, url: URL.createObjectURL(blob) };
+      for (const p of state.pieces) {
+        if (p.art !== art.id) continue;
+        const img = $('sheet').querySelector(`[data-id="${p.id}"] img`);
+        if (img) img.src = asset.sharp.url;
+      }
+    }
+  }, 350);
+}
+
+/* ---------- pegar uma cor na arte ---------- */
+
+let picking = false;
+function setPicking(on) {
+  picking = on;
+  $('sheet').classList.toggle('picking', on);
+  $('pickIt').setAttribute('aria-pressed', on);
+  pill(on ? 'Clique na cor, em cima da arte' : '');
+  const el = $('sheet').querySelector('.on');
+  if (!el) return;
+  // Mostra a arte original, para a cor que já saiu poder ser escolhida também.
+  const art = artOf(current());
+  const { original, crop } = assets.get(art.id);
+  if (on) {
+    const full = document.createElement('canvas');
+    const s = Math.min(1, 1400 / Math.max(crop.w, crop.h));
+    full.width = Math.max(1, Math.round(crop.w * s));
+    full.height = Math.max(1, Math.round(crop.h * s));
+    full.getContext('2d').drawImage(original, -crop.x * s, -crop.y * s, original.width * s, original.height * s);
+    el.querySelector('img').src = full.toDataURL();
+  } else el.querySelector('img').src = sharpUrl(art);
+}
+const useColor = (color) => {
+  const art = selectedArt();
+  pill('Aplicando…');
+  setTimeout(() => commit(() => retouch(art, { knock: art.knock || 'drop', knockColor: color, tuned: true })), 30);
 };
-$('zoomIn').addEventListener('click', () => setZoom(zoom * 1.35));
-$('zoomOut').addEventListener('click', () => setZoom(zoom / 1.35));
+$('pickIt').addEventListener('click', () => {
+  setPicking(!picking);
+  if (picking && window.innerWidth <= 760) $('view').scrollIntoView({ block: 'center', behavior: 'smooth' });
+});
+$('palette').addEventListener('click', (e) => {
+  const color = e.target.closest('button')?.dataset.color;
+  if (color) useColor(color);
+});
+$('sheet').addEventListener(
+  'click',
+  (e) => {
+    if (!picking) return;
+    e.stopPropagation();
+    const img = $('sheet').querySelector('.on img');
+    const piece = current();
+    if (!piece || !e.target.closest('.piece.on')) return setPicking(false);
+    const art = artOf(piece);
+    const { original, crop } = assets.get(art.id);
+    const box = img.getBoundingClientRect();
+    // Desfaz o giro da peça para achar o ponto na imagem.
+    const u = (e.clientX - box.left) / box.width;
+    const v = (e.clientY - box.top) / box.height;
+    const [x, y] = { 0: [u, v], 90: [v, 1 - u], 180: [1 - u, 1 - v], 270: [1 - v, u] }[piece.rot];
+    const px = Math.floor(crop.x + x * crop.w);
+    const py = Math.floor(crop.y + y * crop.h);
+    const [r, g, b, a] = original.getContext('2d').getImageData(px, py, 1, 1).data;
+    setPicking(false);
+    if (a) useColor(toHex([r, g, b]));
+    else pill();
+  },
+  true,
+);
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && picking) setPicking(false);
+});
 
 $('add').addEventListener('click', () => $('file').click());
 $('file').addEventListener('change', async () => {
@@ -1109,7 +1362,7 @@ async function build(format, onProgress) {
   if (format === 'pdf') return [await formats.toPdf(sheet, onProgress), `${base}.pdf`];
   if (format === 'tiff') return [await formats.toTiff(sheet, onProgress), `${base}.tif`];
   if (format === 'jpg') {
-    const shirt = $('shirt').value;
+    const shirt = sheetGround();
     return [await formats.toJpg(sheet, shirt === 'none' ? '#ffffff' : shirt), `${base}-aprovacao.jpg`];
   }
   const files = [];

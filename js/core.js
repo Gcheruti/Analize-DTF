@@ -579,12 +579,19 @@ export function addOutline({ data, width, height }, size, color) {
 /**
  * Trabalha com uma cor da arte. 'drop' tira essa cor, para a camiseta aparecer no lugar.
  * 'keep' deixa só ela, para levar a outro filme, como glitter, foil ou puff.
+ * Devolve que parte da arte tinha a cor, de 0 a 1.
  */
 export function pickColor({ data }, { mode, color, tolerance }) {
+  let visible = 0;
+  let found = 0;
   for (let i = 0; i < data.length; i += 4) {
+    if (!data[i + 3]) continue;
+    visible++;
     const near = Math.max(Math.abs(data[i] - color[0]), Math.abs(data[i + 1] - color[1]), Math.abs(data[i + 2] - color[2])) <= tolerance;
+    if (near) found++;
     if (near === (mode === 'drop')) data[i + 3] = 0;
   }
+  return visible ? found / visible : 0;
 }
 
 /** Brilho em volta da arte, que some aos poucos até `size` pixels. */
@@ -600,22 +607,31 @@ export function addGlow({ data, width, height }, size, color) {
   }
 }
 
-/** A cor que mais aparece na arte, sem contar a do fundo. */
-export function mainColor({ data }, skip = null) {
+/** As cores que mais aparecem na arte, da maior área para a menor, sem repetir parecidas. */
+export function palette({ data }, { skip = null, count = 8 } = {}) {
   const seen = new Map();
+  const far = (a, b) => Math.max(...a.map((c, k) => Math.abs(c - b[k])));
   const step = Math.max(1, Math.floor(data.length / 4 / 100000)) * 4;
   for (let i = 0; i < data.length; i += step) {
     if (data[i + 3] < 128) continue;
-    if (skip && Math.max(...skip.map((c, k) => Math.abs(data[i + k] - c))) < 48) continue;
+    if (skip && far(skip, [data[i], data[i + 1], data[i + 2]]) < 48) continue;
     const key = ((data[i] >> 5) << 6) | ((data[i + 1] >> 5) << 3) | (data[i + 2] >> 5);
     const sum = seen.get(key) ?? [0, 0, 0, 0];
     for (let k = 0; k < 3; k++) sum[k] += data[i + k];
     sum[3]++;
     seen.set(key, sum);
   }
-  const best = [...seen.values()].sort((a, b) => b[3] - a[3])[0];
-  return best ? best.slice(0, 3).map((v) => Math.round(v / best[3])) : null;
+  const found = [];
+  for (const sum of [...seen.values()].sort((a, b) => b[3] - a[3])) {
+    const color = sum.slice(0, 3).map((v) => Math.round(v / sum[3]));
+    if (found.every((other) => far(other, color) > 48)) found.push(color);
+    if (found.length === count) break;
+  }
+  return found;
 }
+
+/** A cor que mais aparece na arte, sem contar a do fundo. */
+export const mainColor = (img, skip = null) => palette(img, { skip, count: 1 })[0] ?? null;
 
 export const SEMI = 1;
 export const FINE = 2;

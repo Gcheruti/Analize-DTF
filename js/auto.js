@@ -103,10 +103,11 @@ export function suggest(img, { ppmm = 11.8, fine = 0.5 } = {}) {
     if (share > 0.9) {
       const tol = Math.max(16, Math.min(60, noise + 12));
       const dark = Math.max(...border.color) < 50;
-      if (dark && glowShare(img, border.color, tol) > 0.25) {
-        // Recortar um brilho deixaria uma borda dura. Em pontos, ele some na camiseta.
+      if (dark && (readTones(img).photo || glowShare(img, border.color, tol) > 0.25)) {
+        // Recortar um brilho deixaria uma borda dura, e um desenho cheio ficaria pesado.
+        // Em pontos, o escuro some na camiseta e a estampa fica leve.
         Object.assign(settings, { ht: 'full', shirt: hex(border.color) });
-        done.push('Fundo escuro com brilho virou retícula, para camiseta da mesma cor.');
+        done.push('Fundo escuro virou halftone, para camiseta da mesma cor.');
         tuneColor(img, settings, done, false);
         return { settings, done, ground: border.color, main: mainColor(img, border.color) };
       }
@@ -120,7 +121,7 @@ export function suggest(img, { ppmm = 11.8, fine = 0.5 } = {}) {
   // Muitas ilhas pequenas são uma retícula que já veio pronta: não mexer nela.
   const islands = countSpecks(img, 0.6 * ppmm);
   const dotted = islands.count > 300;
-  if (dotted) done.push('A arte já tem retícula, então os pontos foram preservados.');
+  if (dotted) done.push('A arte tem muitos pontos pequenos, e eles foram preservados.');
   else if (islands.count && islands.share < 0.005) {
     settings.specks = 0.6;
     done.push(islands.count === 1 ? 'Um ponto solto foi apagado.' : `${islands.count} pontos soltos foram apagados.`);
@@ -134,7 +135,7 @@ export function suggest(img, { ppmm = 11.8, fine = 0.5 } = {}) {
   }
   if (report.semi > 0.03) {
     settings.ht = 'fade';
-    done.push('Sombras e degradês transparentes viraram retícula.');
+    done.push('Sombras e degradês transparentes viraram halftone.');
   } else if (report.semi > 0) {
     settings.solid = true;
     // Restos claros são sujeira; se a maioria é quase sólida, preserva mais.
@@ -156,7 +157,7 @@ export const RECIPES = {
   auto: { change: () => ({}), note: '' },
   logo: {
     change: () => ({ solid: true, mode: 'medium', ht: '', thick: true, black: 0, white: 255, sharp: 0 }),
-    note: 'Receita logo e texto: contorno firme, sem retícula.',
+    note: 'Receita logo e texto: contorno firme, sem halftone.',
   },
   darkShirt: {
     change: (s, ground) => ({ bg: s.bg && !(ground && Math.max(...ground) < 80), solid: false, ht: 'full', shirt: '#000000', sat: 15, sharp: 30, thick: false, specks: 0 }),
@@ -203,7 +204,7 @@ export const RECIPES = {
   },
   vintage: {
     change: (s) => ({ solid: false, ht: 'full', shirt: s.ht === 'full' ? s.shirt : '#000000', lpi: 18, shape: 'line', angle: 45, sat: -20, thick: false }),
-    note: 'Receita vintage: retícula em linhas grandes.',
+    note: 'Receita vintage: halftone em linhas grandes.',
   },
   sticker: {
     change: (s) => ({ outline: 2, outColor: '#ffffff', solid: true, mode: 'medium', ht: '', thick: s.thick }),
@@ -216,6 +217,6 @@ export function applyRecipe(name, { settings, done, ground, main }) {
   if (!note) return { settings, done };
   const next = { ...settings, ...change(settings, ground, main) };
   // Mantém só as explicações que ainda valem depois da receita.
-  const still = done.filter((d) => (next.bg && /^Fundo liso/.test(d)) || /já tem/.test(d));
+  const still = done.filter((d) => (next.bg && /^Fundo liso/.test(d)) || /muitos pontos/.test(d));
   return { settings: next, done: [note, ...still] };
 }

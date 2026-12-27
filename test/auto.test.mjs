@@ -69,7 +69,7 @@ test('traço fino é reforçado, ponto solto é apagado, retícula pronta é pre
   const dots = suggest(image((d, x, y) => [0, 0, 0, x % 6 < 3 && y % 6 < 3 ? 255 : 0]));
   assert.equal(dots.settings.specks, 0);
   assert.equal(dots.settings.thick, false);
-  assert.match(dots.done.join(), /já tem retícula/);
+  assert.match(dots.done.join(), /muitos pontos/);
 });
 
 test('toda receita só usa ajustes que existem', () => {
@@ -95,4 +95,15 @@ test('cada receita usa só ajustes que existem', () => {
     assert.ok(Object.values(settings).every((v) => v !== undefined), name);
     if (name !== 'auto') assert.ok(done.length, name);
   }
+});
+
+test('pegar uma cor informa quanto da arte mudou, e a paleta começa pela cor mais comum', async () => {
+  const { palette, pickColor } = await import('../js/core.js');
+  const data = new Uint8ClampedArray(100 * 4);
+  for (let i = 0; i < 100; i++) data.set(i < 70 ? [20, 20, 30, 255] : [220, 40, 40, 255], i * 4);
+  const art = () => ({ data: data.slice(), width: 10, height: 10 });
+  assert.equal(palette(art()).length, 2);
+  const red = { mode: 'drop', color: '#dc2828', tolerance: 20 };
+  assert.ok(Math.abs(pickColor(art(), red) - 0.3) < 0.01);
+  assert.equal(pickColor(art(), { ...red, color: '#00ff00' }), 0);
 });
