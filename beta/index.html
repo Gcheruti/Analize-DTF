@@ -23,7 +23,7 @@
 </header>
 
 <div class="options" role="group" aria-label="Opções da ferramenta">
-  <div data-for="move">
+  <div data-for="move" data-at="sheet">
     <span class="now" title="Mover"><svg aria-hidden="true"><use href="img/icones.svg#move"/></svg></span>
     <label class="check"><input id="autoPack" type="checkbox"> Encaixe automático</label>
     <span class="set" role="group" aria-label="Alinhar na folha">
@@ -34,23 +34,66 @@
       <button type="button" class="icon" data-align="middle" data-needs="seen" title="Centralizar na altura" aria-label="Centralizar na altura"><svg aria-hidden="true"><use href="img/icones.svg#align-center-horizontal"/></svg></button>
     </span>
   </div>
-  <div data-for="pick" hidden>
+  <div data-for="pick" data-at="sheet" hidden>
     <span class="now" title="Conta-gotas"><svg aria-hidden="true"><use href="img/icones.svg#pipette"/></svg></span>
     <span class="hint">Clique em uma cor da arte selecionada. Ela sai da arte e a camiseta aparece.</span>
   </div>
+  <div data-for="pick" data-at="art" hidden>
+    <span class="now" title="Conta-gotas"><svg aria-hidden="true"><use href="img/icones.svg#pipette"/></svg></span>
+    <span class="hint">Clique na arte para usar a cor no pincel e no balde.</span>
+  </div>
+  <div data-for="select" hidden>
+    <span class="seg"><button type="button" data-kind="rect">Retângulo</button><button type="button" data-kind="ellipse">Elipse</button><button type="button" data-kind="lasso">Laço</button><button type="button" data-kind="wand">Varinha</button></span>
+    <span class="seg"><button type="button" data-mode="new">Nova</button><button type="button" data-mode="add">Somar</button><button type="button" data-mode="sub">Subtrair</button></span>
+  </div>
+  <div data-for="focus" hidden><span class="seg"><button type="button" data-kind="blur">Desfocar</button><button type="button" data-kind="sharpen">Nitidez</button><button type="button" data-kind="smudge">Borrar</button></span></div>
+  <div data-for="tone" hidden><span class="seg"><button type="button" data-kind="dodge">Clarear</button><button type="button" data-kind="burn">Escurecer</button><button type="button" data-kind="sat">Saturar</button><button type="button" data-kind="desat">Dessaturar</button></span></div>
+  <div data-for="crop" hidden>
+    <span class="now" title="Corte"><svg aria-hidden="true"><use href="img/icones.svg#crop"/></svg></span>
+    <label class="mini">Proporção
+      <select id="cropRatio"><option value="">livre</option><option value="art">a da arte</option><option value="1">1 : 1</option><option value="0.8">4 : 5</option><option value="0.75">3 : 4</option><option value="0.7071">folha A, em pé</option><option value="1.4142">folha A, deitada</option></select>
+    </label>
+    <button id="cropGo" type="button" class="main">Cortar</button>
+  </div>
+  <div data-for="heal" hidden><span class="now" title="Recuperação"><svg aria-hidden="true"><use href="img/icones.svg#bandage"/></svg></span></div>
+  <div data-for="brush" hidden><span class="now" title="Pincel"><svg aria-hidden="true"><use href="img/icones.svg#brush"/></svg></span></div>
+  <div data-for="eraser" hidden><span class="now" title="Borracha"><svg aria-hidden="true"><use href="img/icones.svg#eraser"/></svg></span></div>
+  <div data-for="bucket" hidden><span class="now" title="Balde"><svg aria-hidden="true"><use href="img/icones.svg#paint-bucket"/></svg></span></div>
+  <div data-for="clone" hidden>
+    <span class="now" title="Carimbo"><svg aria-hidden="true"><use href="img/icones.svg#stamp"/></svg></span>
+    <button id="setSource" type="button" title="Ou use Alt e clique na arte">Definir origem</button>
+  </div>
+  <div data-for="heal brush clone eraser focus tone" hidden>
+    <label class="mini">Tamanho<input id="brushSize" type="range" min="0" max="100" step="0.5"><input id="brushPx" class="px" inputmode="numeric" autocomplete="off" aria-label="Tamanho em pixels"> px</label>
+    <label class="mini">Dureza<input id="brushHard" type="range" min="0" max="100"></label>
+  </div>
+  <div data-for="brush clone eraser bucket focus tone" hidden><label class="mini"><span id="forceText">Opacidade</span><input id="brushForce" type="range" min="1" max="100"></label></div>
+  <div data-for="select bucket" hidden><span id="wandBox"><label class="mini">Tolerância<input id="tolerance" type="range" min="0" max="160"></label><label class="check"><input id="contiguous" type="checkbox"> Só a área ligada</label></span></div>
+  <div data-for="focus" hidden><label class="check" title="Muda só as cores, sem criar bordas semitransparentes"><input id="keepEdge" type="checkbox"> Manter contorno</label></div>
+  <div data-for="tone" hidden><label id="rangeBox" class="mini">Faixa
+    <select id="toneRange"><option value="dark">sombras</option><option value="mid">meios-tons</option><option value="light">luzes</option></select></label></div>
+  <div data-for="clone" hidden><label class="check" title="A origem acompanha o pincel entre um traço e outro"><input id="aligned" type="checkbox"> Alinhado</label></div>
+  <div data-for="heal" hidden><span class="hint">Pinte sobre a mancha. O trecho é refeito com o que está em volta.</span></div>
+  <div class="onsel">
+    <button id="selClear" type="button">Apagar</button>
+    <button id="selFill" type="button">Preencher</button>
+    <button id="selCrop" type="button">Cortar</button>
+    <button id="selInvert" type="button">Inverter</button>
+    <button id="selNone" type="button">Desmarcar</button>
+  </div>
   <div data-for="hand" hidden>
     <span class="now" title="Mão"><svg aria-hidden="true"><use href="img/icones.svg#hand"/></svg></span>
-    <button type="button" data-do="zoomSheet">Folha inteira</button>
+    <button type="button" data-do="zoomSheet">Ver tudo</button>
     <button type="button" data-do="zoomArt" data-needs="seen">Encaixar arte</button>
   </div>
   <div data-for="zoom" hidden>
     <span class="now" title="Zoom"><svg aria-hidden="true"><use href="img/icones.svg#zoom-in"/></svg></span>
     <button id="zoomIn" type="button" class="icon" title="Aproximar (Ctrl +)" aria-label="Aproximar"><svg aria-hidden="true"><use href="img/icones.svg#zoom-in"/></svg></button>
     <button id="zoomOut" type="button" class="icon" title="Afastar (Ctrl −)" aria-label="Afastar"><svg aria-hidden="true"><use href="img/icones.svg#zoom-out"/></svg></button>
-    <button id="zoomSheet" type="button">Folha inteira</button>
+    <button id="zoomSheet" type="button">Ver tudo</button>
     <button id="zoomArt" type="button" data-needs="seen">Encaixar arte</button>
   </div>
-  <label class="set">Folha
+  <label class="set onsheet">Folha
     <select id="preset">
             <optgroup label="Folha">
               <option value="21x29.7">A4 (21 × 29,7 cm)</option>
@@ -70,7 +113,7 @@
             <option value="custom">Personalizada…</option>
           </select>
   </label>
-  <button id="flip" type="button" class="icon" title="Virar a folha: em pé ou deitada" aria-label="Virar a folha: em pé ou deitada"><svg aria-hidden="true"><use href="img/icones.svg#rotate-cw-square"/></svg></button>
+  <button id="flip" type="button" class="icon onsheet" title="Virar a folha: em pé ou deitada" aria-label="Virar a folha: em pé ou deitada"><svg aria-hidden="true"><use href="img/icones.svg#rotate-cw-square"/></svg></button>
 </div>
 
 <main>
@@ -78,24 +121,32 @@
     <button id="slim" type="button" class="slim" aria-expanded="true" title="Mostrar ou esconder os nomes" aria-label="Mostrar os nomes das ferramentas"><svg aria-hidden="true"><use href="img/icones.svg#chevrons-left"/></svg></button>
     <button type="button" data-do="add" title="Abrir artes do aparelho (Ctrl+O)"><svg aria-hidden="true"><use href="img/icones.svg#folder-open"/></svg><span>Abrir</span></button>
     <hr>
-    <button type="button" data-tool-pick="move" title="Mover e redimensionar (V)"><svg aria-hidden="true"><use href="img/icones.svg#move"/></svg><span>Mover</span></button>
-    <button type="button" data-tool-pick="pick" data-needs="seen" title="Pegar uma cor da arte para vazar ou separar (I)"><svg aria-hidden="true"><use href="img/icones.svg#pipette"/></svg><span>Conta-gotas</span></button>
-    <button type="button" data-tool-pick="hand" title="Andar pela folha (H, ou segure a barra de espaço)"><svg aria-hidden="true"><use href="img/icones.svg#hand"/></svg><span>Mão</span></button>
+    <button type="button" data-tool-pick="move" title="Mover e redimensionar na folha (V)"><svg aria-hidden="true"><use href="img/icones.svg#move"/></svg><span>Mover</span></button>
+    <button type="button" data-tool-pick="select" data-needs="seen" title="Selecionar parte da arte: retângulo, elipse, laço ou varinha (M, L, W)"><svg aria-hidden="true"><use href="img/icones.svg#lasso-select"/></svg><span>Seleção</span></button>
+    <button type="button" data-tool-pick="crop" data-needs="seen" title="Cortar a arte (C)"><svg aria-hidden="true"><use href="img/icones.svg#crop"/></svg><span>Corte</span></button>
+    <button type="button" data-tool-pick="pick" data-needs="seen" title="Pegar uma cor da arte (I)"><svg aria-hidden="true"><use href="img/icones.svg#pipette"/></svg><span>Conta-gotas</span></button>
+    <hr>
+    <button type="button" data-tool-pick="heal" data-needs="seen" title="Apagar manchas e defeitos (J)"><svg aria-hidden="true"><use href="img/icones.svg#bandage"/></svg><span>Recuperar</span></button>
+    <button type="button" data-tool-pick="brush" data-needs="seen" title="Pintar com a cor da frente (B)"><svg aria-hidden="true"><use href="img/icones.svg#brush"/></svg><span>Pincel</span></button>
+    <button type="button" data-tool-pick="clone" data-needs="seen" title="Copiar um trecho da arte para outro lugar (S)"><svg aria-hidden="true"><use href="img/icones.svg#stamp"/></svg><span>Carimbo</span></button>
+    <button type="button" data-tool-pick="eraser" data-needs="seen" title="Apagar partes da arte (E)"><svg aria-hidden="true"><use href="img/icones.svg#eraser"/></svg><span>Borracha</span></button>
+    <button type="button" data-tool-pick="bucket" data-needs="seen" title="Preencher uma área de cor parecida (G)"><svg aria-hidden="true"><use href="img/icones.svg#paint-bucket"/></svg><span>Balde</span></button>
+    <button type="button" data-tool-pick="focus" data-needs="seen" title="Desfocar, dar nitidez ou borrar (R)"><svg aria-hidden="true"><use href="img/icones.svg#droplet"/></svg><span>Desfoque</span></button>
+    <button type="button" data-tool-pick="tone" data-needs="seen" title="Clarear, escurecer, saturar ou dessaturar (O)"><svg aria-hidden="true"><use href="img/icones.svg#sun-dim"/></svg><span>Exposição</span></button>
+    <hr>
+    <button type="button" data-tool-pick="hand" title="Andar pela folha ou pela arte (H, ou segure a barra de espaço)"><svg aria-hidden="true"><use href="img/icones.svg#hand"/></svg><span>Mão</span></button>
     <button type="button" data-tool-pick="zoom" title="Aproximar com um clique (Z). Com Alt, afasta"><svg aria-hidden="true"><use href="img/icones.svg#zoom-in"/></svg><span>Zoom</span></button>
     <hr>
     <button type="button" data-do="autoRedo" data-needs title="Aplicar a receita escolhida em Propriedades"><svg aria-hidden="true"><use href="img/icones.svg#wand-sparkles"/></svg><span>Auto</span></button>
     <button type="button" id="pack" title="Encaixar todas as artes, gastando menos filme"><svg aria-hidden="true"><use href="img/icones.svg#layout-grid"/></svg><span>Encaixar</span></button>
-    <hr>
-    <button type="button" data-open-group="clean" data-needs title="Remover fundo e pontos soltos"><svg aria-hidden="true"><use href="img/icones.svg#eraser"/></svg><span>Fundo</span></button>
-    <button type="button" data-open-group="ht" data-needs title="Halftone (retícula)"><svg aria-hidden="true"><use href="img/icones.svg#grip"/></svg><span>Halftone</span></button>
-    <button type="button" data-open-group="knock" data-needs title="Vazar ou separar uma cor"><svg aria-hidden="true"><use href="img/icones.svg#droplet"/></svg><span>Vazar cor</span></button>
-    <button type="button" data-open-group="color" data-needs title="Cor e nitidez"><svg aria-hidden="true"><use href="img/icones.svg#contrast"/></svg><span>Cor</span></button>
-    <button type="button" data-open-group="edge" data-needs title="Traços, contorno e brilho"><svg aria-hidden="true"><use href="img/icones.svg#circle-dashed"/></svg><span>Contorno</span></button>
-    <button type="button" data-open-group="wear" data-needs title="Moldura e desgaste"><svg aria-hidden="true"><use href="img/icones.svg#paintbrush"/></svg><span>Desgaste</span></button>
-    <hr>
     <button type="button" data-do="wearIt" data-needs title="Ver a arte na camiseta"><svg aria-hidden="true"><use href="img/icones.svg#shirt"/></svg><span>Camiseta</span></button>
     <button type="button" data-do="inspect" data-needs title="Comparar antes e depois"><svg aria-hidden="true"><use href="img/icones.svg#columns-2"/></svg><span>Comparar</span></button>
     <hr>
+    <div class="inks" role="group" aria-label="Cores">
+      <input id="backColor" type="color" value="#ffffff" title="Cor de trás" aria-label="Cor de trás">
+      <input id="frontColor" type="color" value="#000000" title="Cor da frente, usada no pincel e no balde" aria-label="Cor da frente">
+      <button id="swapColors" type="button" class="icon" title="Trocar as cores (X)" aria-label="Trocar as cores"><svg aria-hidden="true"><use href="img/icones.svg#arrow-left-right"/></svg></button>
+    </div>
     <label class="ground" title="Cor da camiseta atrás da folha"><i id="groundChip"></i><span>Ver sobre</span>
       <select id="shirt">
           <option value="auto">automático</option>
@@ -110,7 +161,10 @@
   </div>
 
   <section class="desk" aria-label="Folha">
-    <div class="doctabs"><p id="docTab"></p></div>
+    <div class="doctabs">
+      <button id="sheetTab" type="button" title="Voltar para a folha"><span id="docTab"></span></button>
+      <span id="artTab" aria-current="page" hidden><span id="artTabName"></span><button id="artClose" type="button" class="icon" title="Fechar e voltar para a folha" aria-label="Fechar e voltar para a folha"><svg aria-hidden="true"><use href="img/icones.svg#x"/></svg></button></span>
+    </div>
     <p id="notice" role="status" hidden></p>
     <div class="board">
       <canvas id="rulerX" aria-hidden="true"></canvas>
@@ -118,8 +172,18 @@
       <div class="view" id="view" tabindex="0" aria-label="Área da folha, role para ver tudo">
         <div class="film" id="film"><div class="sheet" id="sheet"></div></div>
       </div>
+      <canvas id="artCanvas" tabindex="0" aria-label="Arte aberta para retoque. Use dois dedos ou a roda do mouse para ampliar." hidden></canvas>
+      <section id="blurBox" aria-labelledby="blurTitle" hidden>
+        <h3 id="blurTitle"></h3>
+        <label><span id="blurAmountText"></span> <output id="blurAmountOut"></output><input id="blurAmount" type="range" min="1"></label>
+        <label id="blurAngleBox">Ângulo <output id="blurAngleOut"></output><input id="blurAngle" type="range" min="-90" max="90" value="0"></label>
+        <label class="check"><input id="blurKeep" type="checkbox" checked> Manter contorno</label>
+        <p id="blurWhere" class="hint"></p>
+        <div class="row2"><button id="blurCancel" type="button">Cancelar</button><button id="blurOk" type="button" class="main">Aplicar</button></div>
+      </section>
       <p id="pill" role="status" hidden></p>
-      <div class="taskbar" data-art role="toolbar" aria-label="Ações da arte selecionada" hidden>
+      <div class="taskbar" id="taskbar" role="toolbar" aria-label="Ações da arte selecionada" hidden>
+        <button type="button" data-do="retouchIt" data-needs="seen"><svg aria-hidden="true"><use href="img/icones.svg#brush"/></svg>Retocar</button>
         <button type="button" data-open-group="clean"><svg aria-hidden="true"><use href="img/icones.svg#image-minus"/></svg>Remover fundo</button>
         <button type="button" data-do="wearIt"><svg aria-hidden="true"><use href="img/icones.svg#shirt"/></svg>Na camiseta</button>
         <button type="button" class="icon" data-do="turn" data-needs="seen" title="Girar 90°" aria-label="Girar 90°"><svg aria-hidden="true"><use href="img/icones.svg#rotate-cw"/></svg></button>
@@ -193,6 +257,7 @@
           <section>
             <h3>Ações rápidas</h3>
             <div class="row2">
+              <button id="retouchIt" type="button" data-needs="seen">Retocar arte</button>
               <button id="wearIt" type="button">Ver na camiseta</button>
               <button id="inspect" type="button">Antes e depois</button>
               <button id="variant" type="button">Criar outra versão</button>
@@ -204,6 +269,12 @@
       <div class="panel" id="panel-adjust" role="tabpanel" aria-labelledby="tab-adjust" hidden>
         <p class="noArt">Clique em uma arte da folha para ver os ajustes dela aqui.</p>
         <div data-art>
+      <details class="group" data-group="edits">
+        <summary>Retoques</summary>
+        <p id="noEdits" class="hint">Os traços de pincel, cortes e desfoques feitos na arte aparecem aqui. Você pode esconder ou apagar um sem perder os outros.</p>
+        <ul id="edits"></ul>
+        <button id="editsClear" type="button">Apagar todos os retoques</button>
+      </details>
       <details class="group" data-group="clean">
         <summary>Fundo e limpeza</summary>
         <label class="check"><input id="bgOn" type="checkbox"> Remover fundo liso</label>

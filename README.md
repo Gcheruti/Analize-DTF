@@ -18,6 +18,13 @@ Editor de folhas para impressão DTF que roda inteiro no navegador. As imagens n
 - Quando o beta estiver aprovado, `npm run promover` troca a versão atual por ele. Marque antes a versão que sai: `git tag atual-AAAA-MM-DD`.
 - `beta/js/shell.js`: menus, painéis e atalhos do layout novo. Os ícones são do Lucide (licença ISC em `beta/img/LICENSE-lucide.txt`).
 
+### Retoque da arte (beta)
+
+- `beta/js/retouch.js`: pincel, borracha, carimbo, recuperação, desfoques, corte e seleções, só sobre pixels e com testes.
+- `beta/js/artview.js`: a tela da arte aberta para retoque.
+- Cada retoque é guardado como instrução (`ops` em `beta/js/app.js`) e refeito sobre o original. Por isso dá para esconder ou apagar um sem perder os outros.
+- A ordem é: fundo, cor vazada e cores; retoques; semitransparência, traços e contorno; retícula e acabamentos.
+
 ## Rodar
 
     npm start      # abre em http://localhost:8080
