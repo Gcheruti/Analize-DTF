@@ -10,6 +10,14 @@ Editor de folhas para impressão DTF que roda inteiro no navegador. As imagens n
 - `js/formats.js`: arquivos de saída (PSD, PDF, TIFF, ZIP, JPG).
 - `js/app.js`: a tela. `js/analyze-worker.js`: roda a análise fora da tela principal. `js/lens.js`: a arte de perto, com problemas marcados. `js/store.js`: gravação local. `js/samples.js`: artes de exemplo.
 
+## Versão atual e beta
+
+- A raiz é a versão atual. A pasta `beta/` é uma cópia completa e independente do site, no ar em `/beta/`.
+- Toda novidade entra só em `beta/`. A raiz muda apenas para corrigir um defeito sério ou quando o beta é promovido.
+- O beta grava a folha em um espaço próprio do navegador. Na primeira vez, ele copia a folha da versão atual e nunca escreve nela.
+- Quando o beta estiver aprovado, `npm run promover` troca a versão atual por ele. Marque antes a versão que sai: `git tag atual-AAAA-MM-DD`.
+- `beta/js/shell.js`: menus, painéis e atalhos do layout novo. Os ícones são do Lucide (licença ISC em `beta/img/LICENSE-lucide.txt`).
+
 ## Rodar
 
     npm start      # abre em http://localhost:8080

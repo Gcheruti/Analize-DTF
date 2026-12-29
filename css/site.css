@@ -296,3 +296,11 @@ dialog.small[open] { display: block; }
   .tools { gap: 3px; }
   .tools button:not(.icon) { padding: 0 9px; }
 }
+
+/* ---------- troca entre a versão atual e o beta ---------- */
+.canal { display: flex; margin-right: auto; border: 1px solid var(--edge); border-radius: 4px; }
+.canal a { display: grid; place-items: center; min-height: calc(var(--h) - 4px); padding: 0 11px; border-radius: 3px; color: var(--soft); font-size: 14px; text-decoration: none; }
+.canal a:hover { color: var(--ink); }
+.canal [aria-current] { background: #5a5a5a; color: #fff; font-weight: 600; }
+@media (max-width: 760px) { .canal [aria-current] { display: none; } }
+@media (max-width: 370px) { header { padding-inline: 6px; } .canal a { padding: 0 7px; } }
