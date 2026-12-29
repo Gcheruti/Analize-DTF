@@ -6,8 +6,11 @@ import { openLens, setProblems } from './lens.js';
 import { samples } from './samples.js';
 import { openTee, refreshTee, teePicture } from './tee.js';
 import * as artView from './artview.js';
-import { applyOp, restore, start as startStroke, weight } from './retouch.js';
-import { initShell, openPanel, showPanels, syncShell } from './shell.js';
+import { applyOp, restore, setPainter, shifted, start as startStroke, weight } from './retouch.js';
+import * as objects from './objects.js';
+import * as objPanel from './objpanel.js';
+import * as fonts from './fonts.js';
+import { initShell, openGroup, openPanel, showPanels, syncShell } from './shell.js';
 import { loadProject, saveProject } from './store.js';
 
 const $ = (id) => document.getElementById(id);
@@ -68,7 +71,7 @@ function toCanvas(source, w, h) {
 }
 
 /** Retoques ligados. Um "-" na frente do id marca o retoque escondido. */
-const editsOf = (a) => (a.edits ?? []).filter((id) => id[0] !== '-');
+const editsOf = (a) => (a.edits ?? []).filter((id) => id[0] !== '-' && (a.id === editing || !ops.get(id)?.guide)); // referência não imprime
 const ops = new Map(); // id -> retoque; o estado guarda só os ids, para o histórico ficar leve
 
 // `art.s` é a escala: pixels da imagem por cm impresso. Contorno, reforço e pontos
@@ -76,6 +79,7 @@ const ops = new Map(); // id -> retoque; o estado guarda só os ids, para o hist
 const settingsKey = (a) =>
   JSON.stringify([
     ...(editsOf(a).length ? [editsOf(a)] : []),
+    ...(a.pad ? [a.pad] : []),
     a.bg, a.tol, a.holes, a.solid, a.cut, a.mode, a.black, a.white, a.sat, a.sharp, a.specks, a.thick, a.outline, a.outColor,
     a.knock && [a.knock, a.knockColor, a.knockTol], a.glow && [a.glow, a.glowColor],
     a.specks || a.thick || a.outline || a.glow ? [a.s, state.fine] : 0,
@@ -115,16 +119,25 @@ function cropTo(img, box) {
   return canvas;
 }
 
+const NO_PAD = { l: 0, t: 0, r: 0, b: 0 }; // espaço acrescentado em volta do original, em pixels
+/** Área pronta da arte, nas medidas da imagem original. */
+const cropInOriginal = (art) => {
+  const { crop } = assets.get(art.id);
+  const { l, t } = art.pad ?? NO_PAD;
+  return { ...crop, x: crop.x - l, y: crop.y - t };
+};
 /** O original com fundo, cor vazada e cores já ajustados: é sobre isso que se retoca. */
 function prepared(art, asset) {
-  const img = pixels(asset.original);
+  const { l, t, r, b } = art.pad ?? NO_PAD;
+  const { width, height } = asset.original;
+  const img = art.pad ? pixels(cropTo(pixels(asset.original), { x: -l, y: -t, w: width + l + r, h: height + t + b })) : pixels(asset.original);
   if (art.bg) core.removeFlatBackground(img, { tolerance: art.tol, holes: art.holes });
   asset.knocked = null;
   if (art.knock) asset.knocked = core.pickColor(img, { mode: art.knock, color: rgb(art.knockColor), tolerance: art.knockTol });
   core.adjustColor(img, art);
   return img;
 }
-const preparedKey = (a) => JSON.stringify([a.bg, a.tol, a.holes, a.knock && [a.knock, a.knockColor, a.knockTol], a.black, a.white, a.sat, a.sharp]);
+const preparedKey = (a) => JSON.stringify([a.pad, a.bg, a.tol, a.holes, a.knock && [a.knock, a.knockColor, a.knockTol], a.black, a.white, a.sat, a.sharp]);
 
 const UNDO_BYTES = matchMedia('(pointer: coarse)').matches ? 100e6 : 300e6;
 /**
@@ -132,7 +145,7 @@ const UNDO_BYTES = matchMedia('(pointer: coarse)').matches ? 100e6 : 300e6;
  * a lista mudou e refaz dali em diante; sem como voltar, refaz tudo a partir do original.
  */
 function syncEdits(art, asset) {
-  const wanted = editsOf(art);
+  const wanted = live && art.id === editing ? live.base : editsOf(art);
   const key = preparedKey(art);
   let { edit } = asset;
   let same = 0;
@@ -166,15 +179,15 @@ function trimUndo({ done }) {
 
 /** Aplica os ajustes ao original, na ordem de um preparo manual, e corta as margens. */
 function correct(art, asset) {
-  const { width, height } = asset.original;
   let img;
   if (editsOf(art).length) {
-    const { data } = syncEdits(art, asset);
-    img = new ImageData(data.slice(), width, height);
+    const edited = syncEdits(art, asset);
+    img = new ImageData(edited.data.slice(), edited.width, edited.height);
   } else {
     asset.edit = null;
     img = prepared(art, asset);
   }
+  const { width, height } = img;
   const mm = art.s / 10;
   if (art.solid) core.cleanAlpha(img, { mode: art.mode, cut: art.cut });
   if (art.specks) core.removeSpecks(img, art.specks * mm);
@@ -381,6 +394,7 @@ const percent = (v) => (v < 0.01 ? 'menos de 1%' : `${Math.round(v * 100)}%`);
 /** Itens da análise: [nível, título, explicação]. Níveis: ok, warn, bad, wait. */
 function checksFor(art) {
   const asset = assets.get(art.id);
+  if (asset.blank && art.scratch && !editsOf(art).length) return [['bad', 'Arte em branco', 'Abra a arte e escreva, desenhe formas, coloque imagens ou pinte.']];
   if (asset.blank) return [['bad', 'Nada sobrou da arte', 'Diminua a tolerância ou a limpeza.']];
   const { width, height } = asset.base;
   const dpi = core.effectiveDpi(width, art.w);
@@ -427,6 +441,7 @@ function remember(before, label) {
 }
 
 function commit(change, label = 'Ajuste') {
+  settleLive();
   remember(JSON.stringify(state), label);
   change();
   refresh();
@@ -435,6 +450,7 @@ function commit(change, label = 'Ajuste') {
 /** Anda no histórico: negativo desfaz, positivo refaz. */
 function travel(steps) {
   artView.interrupt();
+  settleLive();
   const [from, to] = steps < 0 ? [undo, redo] : [redo, undo];
   if (!from.length) return;
   for (let i = Math.abs(steps); i && from.length; i--) {
@@ -443,6 +459,7 @@ function travel(steps) {
     state = JSON.parse(step.state);
   }
   if (editing && !state.arts.some((a) => a.id === editing)) closeArt();
+  keepChosen();
   state.arts.forEach(settle);
   refresh();
 }
@@ -474,7 +491,14 @@ function saveNow() {
       arts.push({ id, blob: asset.blob, flat: asset.flat, opaque: asset.opaque });
     }
     const used = new Set(copy.arts.flatMap((a) => (a.edits ?? []).map((id) => id.replace('-', ''))));
-    await saveProject({ state: copy, arts, ops: [...ops].filter(([id]) => used.has(id)) });
+    const mine = [...ops].filter(([id]) => used.has(id));
+    const pictures = [];
+    for (const src of new Set(mine.map(([, op]) => op.src).filter(Boolean))) {
+      const m = objects.media.get(src);
+      m.blob ??= await new Promise((ok) => m.canvas.toBlob(ok));
+      pictures.push([src, m.blob]);
+    }
+    await saveProject({ state: copy, arts, ops: mine, pictures });
   });
 }
 
@@ -485,7 +509,9 @@ function saveSoon() {
 
 // No celular, o navegador pode fechar a página assim que ela sai da tela.
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden' && saveTimer) saveNow();
+  if (document.visibilityState !== 'hidden') return;
+  settleLive();
+  if (saveTimer) saveNow();
 });
 
 /* ---------- desenho da tela ---------- */
@@ -563,7 +589,11 @@ function draw() {
   const art = selectedArt();
   for (const b of document.querySelectorAll('[data-needs]')) b.disabled = !art || (b.dataset.needs === 'seen' && Boolean(art.hidden));
   drawHistory();
-  if (editing) artView.draw();
+  if (editing) {
+    artView.draw();
+    drawInner();
+  }
+  objPanel.sync();
   syncShell();
 }
 
@@ -804,7 +834,7 @@ const toHex = (color) => `#${color.map((c) => c.toString(16).padStart(2, '0')).j
 
 /** Lista dos retoques, do mais novo para o mais antigo. Cada um pode ser escondido ou apagado. */
 function drawEdits(art) {
-  const list = [...(art.edits ?? [])].reverse();
+  const list = (art.edits ?? []).filter((id) => !objects.isObject(ops.get(id.replace('-', '')))).reverse();
   $('noEdits').hidden = list.length > 0;
   $('editsClear').hidden = !list.length;
   $('edits').replaceChildren(
@@ -897,7 +927,7 @@ function drawArtPanel() {
     edge: art.thick || art.outline || art.glow,
     wear: art.frame || art.rough || art.wear,
     vent: art.vent,
-    edits: editsOf(art).length,
+    edits: editsOf(art).some((id) => !objects.isObject(ops.get(id))),
     solid: art.solid,
     ht: art.ht,
   };
@@ -976,7 +1006,8 @@ const problemLayers = () => ({
 
 async function inspect(view) {
   const art = artOf(current());
-  const { work, base, original, crop } = assets.get(art.id);
+  const { work, base, original } = assets.get(art.id);
+  const crop = cropInOriginal(art);
   $('inspect').disabled = true;
   const { map, semi, fine } = await runAnalysis(art);
   $('inspect').disabled = false;
@@ -1125,7 +1156,7 @@ $('sheet').addEventListener('keydown', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.target.matches('input:not([type=checkbox], [type=range])')) return;
+  if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || e.target.matches('input:not([type=checkbox], [type=range], [type=color]), textarea') || document.querySelector('dialog[open]')) return;
   e.preventDefault();
   travel(e.shiftKey ? 1 : -1);
 });
@@ -1343,8 +1374,11 @@ let spaceDown = false;
 /** Mão, pela ferramenta ou enquanto a barra de espaço está apertada. */
 const panTool = () => tool === 'hand' || spaceDown;
 function setTool(name) {
-  if (artView.ART_TOOLS.includes(name) && !editing && !openArt()) return;
-  if (name === 'move' && editing) return closeArt(); // mover é na folha
+  if (artView.ART_TOOLS.includes(name) && !editing) {
+    if (!selectedArt() && (name === 'text' || name === 'shape')) return newArt(name); // do zero
+    if (!openArt()) return;
+  }
+  settleLive();
   if (!editing && picking !== (name === 'pick')) setPicking(name === 'pick');
   tool = name;
   document.querySelector('.options').scrollLeft = 0;
@@ -1357,6 +1391,7 @@ function syncTool() {
   for (const el of document.querySelectorAll('[data-for]')) el.hidden = !el.dataset.for.split(' ').includes(tool) || (el.dataset.at ?? (editing ? 'art' : 'sheet')) !== (editing ? 'art' : 'sheet');
   $('artCanvas').dataset.tool = spaceDown ? 'hand' : tool;
   if (editing) artView.syncOptions();
+  objPanel.sync();
 }
 for (const b of document.querySelectorAll('[data-tool-pick]')) b.addEventListener('click', () => setTool(b.dataset.toolPick));
 $('view').addEventListener('click', (e) => {
@@ -1364,7 +1399,7 @@ $('view').addEventListener('click', (e) => {
   setZoom(e.altKey ? zoom / 1.6 : zoom * 1.6, e.clientX, e.clientY);
 });
 document.addEventListener('keydown', (e) => {
-  if (e.code !== 'Space' || e.repeat || e.target.closest('button:not(.piece), input, select, summary, dialog, [role=menu]')) return;
+  if (e.code !== 'Space' || e.repeat || e.target.closest('button:not(.piece), input, select, textarea, summary, dialog, [role=menu]')) return;
   e.preventDefault();
   spaceDown = true;
   syncTool();
@@ -1386,6 +1421,7 @@ function openArt(name) {
   if (editing && editing !== art.id) settleOpen();
   const asset = assets.get(art.id);
   const first = !editing;
+  if (editing !== art.id) chosen = null;
   editing = art.id;
   syncEdits(art, asset);
   document.body.classList.add('arting');
@@ -1396,12 +1432,16 @@ function openArt(name) {
   const { canvas } = asset.edit;
   artView.open({ id: art.id, canvas, width: canvas.width, height: canvas.height, box: () => core.visibleBox(asset.edit.img) ?? { x: 0, y: 0, w: canvas.width, h: canvas.height } });
   artView.setTool(tool);
+  $('taskbar').hidden = true;
+  drawInner();
   pill();
   return true;
 }
 /** Refaz contorno, retícula e recorte da arte que estava aberta. */
 function settleOpen() {
   dropTrial();
+  settleLive();
+  chosen = null;
   const art = state.arts.find((a) => a.id === editing);
   const asset = assets.get(editing);
   editing = null;
@@ -1427,7 +1467,10 @@ function followSelection() {
   if (!editing) return;
   const art = selectedArt();
   if (!art || art.hidden) closeArt();
-  else if (art.id !== editing || assets.get(art.id).edit?.canvas == null) openArt();
+  else if (art.id !== editing || !artView.shows(assets.get(art.id).edit?.canvas)) {
+    if (art.id === editing) syncEdits(art, assets.get(art.id));
+    openArt();
+  }
 }
 
 const openEdit = () => assets.get(editing).edit;
@@ -1460,6 +1503,7 @@ function dropTrial() {
 }
 function applyEdit(op, label) {
   dropTrial();
+  settleLive();
   pill('Aplicando…');
   setTimeout(() => {
     if (!editing) return;
@@ -1469,6 +1513,406 @@ function applyEdit(op, label) {
     finishEdit(stroke, label);
   }, 20);
 }
+
+/* ---------- textos, formas e imagens dentro da arte ---------- */
+// O objeto é um item da lista de retoques. Mexer nele cria um item novo no lugar do antigo,
+// e o histórico anda como sempre. Enquanto é mexido (`live`), ele sai dos pixels e é desenhado por cima.
+
+const NEW = 'novo';
+let chosen = null; // id do objeto escolhido
+let live = null; // { id, op, base: retoques já nos pixels, above: objetos por cima dele }
+let lastText = { font: 'Anton', bold: false, italic: false, caps: false, align: 'center' };
+const bare = (id) => id.replace('-', '');
+const openedArt = () => state.arts.find((a) => a.id === editing);
+/** Versões do mesmo objeto têm o mesmo começo de id. */
+const root = (id) => bare(id).split('~')[0];
+
+setPainter(objects);
+objects.setCutter((canvas) => {
+  const img = pixels(canvas);
+  core.removeFlatBackground(img, { tolerance: 28, holes: false });
+  return cropTo(img, { x: 0, y: 0, w: img.width, h: img.height });
+});
+
+function objectsIn(art, withLive = false) {
+  const list = (art?.edits ?? []).filter((id) => id[0] !== '-' && objects.isObject(ops.get(id))).map((id) => ({ id, op: withLive && live?.id === id ? live.op : ops.get(id) }));
+  if (withLive && live?.id === NEW) list.push({ id: NEW, op: live.op });
+  return list;
+}
+function chosenOp() {
+  if (!editing || !chosen) return null;
+  return live?.id === chosen ? live.op : (ops.get(chosen) ?? null);
+}
+/** Depois de desfazer, a escolha continua no mesmo objeto, na versão que vale agora. */
+function keepChosen() {
+  if (chosen) chosen = openedArt()?.edits.find((id) => id[0] !== '-' && root(id) === root(chosen)) ?? null;
+}
+function choose(id) {
+  if (id === chosen) return;
+  settleLive();
+  chosen = id;
+  objPanel.sync();
+  drawInner();
+  artView.draw();
+}
+
+/** Tira o objeto dos pixels, para ele poder ser redesenhado a cada movimento. */
+function goLive(id) {
+  const list = editsOf(openedArt());
+  const at = list.indexOf(id);
+  const rest = list.slice(at + 1);
+  const loose = rest.every((x) => objects.isObject(ops.get(x)));
+  live = { id, op: ops.get(id), base: loose ? list.slice(0, at) : list.filter((x) => x !== id), above: loose ? rest : [] };
+  syncEdits(openedArt(), assets.get(editing));
+}
+function loadFont(op) {
+  if (fonts.isReady(op)) return;
+  fonts.ready(op).then(() => {
+    objects.forget(op);
+    if (live) objects.forget(live.op);
+    artView.draw();
+    objPanel.sync();
+  });
+}
+function changeLive(op) {
+  if (!chosen) return;
+  dropTrial();
+  if (!live) goLive(chosen);
+  live.op = op;
+  loadFont(op);
+  artView.draw();
+  objPanel.sync();
+}
+function createLive(op) {
+  if (live?.id !== NEW) {
+    settleLive();
+    dropTrial();
+    live = { id: NEW, base: editsOf(openedArt()), above: [] };
+    chosen = NEW;
+  }
+  live.op = op;
+  loadFont(op);
+  artView.draw();
+  objPanel.sync();
+}
+function forgetLive() {
+  if (!live) return;
+  if (live.id === NEW) chosen = null;
+  live = null;
+  syncEdits(openedArt(), assets.get(editing));
+  objPanel.sync();
+  artView.draw();
+}
+/** Grava no histórico o que mudou no objeto. */
+function settleLive(label = 'Ajuste do objeto') {
+  if (!live) return;
+  const { id, op } = live;
+  const empty = op.t === 'text' && !op.text.trim();
+  if (id !== NEW && ops.get(id) === op) return forgetLive();
+  if (id === NEW && empty) return forgetLive();
+  live = null;
+  const next = `${id === NEW ? uid() : root(id)}~${uid()}`;
+  if (op.t === 'text') lastText = { font: op.font, bold: op.bold, italic: op.italic, caps: op.caps, align: op.align };
+  if (!empty) ops.set(next, op);
+  chosen = empty ? null : next;
+  commit(() => {
+    const art = openedArt();
+    const edits = art.edits ?? [];
+    art.edits = id === NEW ? [...edits, next] : empty ? edits.filter((x) => x !== id) : edits.map((x) => (x === id ? next : x));
+  }, empty ? 'Excluir texto' : label);
+  if (!empty && !fonts.isReady(op)) fonts.ready(op).then(() => repaint(op));
+}
+/** A fonte chegou depois do desenho: refaz as artes que a usam. */
+function repaint(op) {
+  objects.forget(op);
+  for (const art of state.arts) {
+    if (!(art.edits ?? []).some((id) => ops.get(bare(id)) === op)) continue;
+    const asset = assets.get(art.id);
+    asset.edit = asset.key = null;
+    if (art.id !== editing) settle(art);
+  }
+  refresh();
+}
+
+/* Digitar: o texto aparece na arte enquanto a pessoa escreve na caixa. */
+function writeAt({ x, y }) {
+  const { width } = openEdit().img;
+  createLive(objects.make({ t: 'text', text: '', ...lastText, size: Math.round(width / 7), color: artView.colors.front, x, y }));
+  typeText();
+}
+function typeText() {
+  const op = chosenOp();
+  if (op?.t !== 'text') return;
+  const box = $('typeBox');
+  box.value = op.text;
+  box.hidden = false;
+  const place = artView.place();
+  const board = box.offsetParent.getBoundingClientRect();
+  const [x, y] = objects.spot(op, 0.5, op.text ? 1 : 0.5);
+  const [px, py] = [place.left + x * place.zoom - board.left, place.top + y * place.zoom - board.top];
+  box.style.left = `${Math.max(22, Math.min(board.width - box.offsetWidth - 8, px - box.offsetWidth / 2))}px`;
+  box.style.top = `${Math.max(24, Math.min(board.height - box.offsetHeight - 60, py + 34))}px`;
+  box.focus();
+  box.select();
+  if (PHONE) setTimeout(() => !box.hidden && artView.reveal(), 400); // espera o teclado abrir
+}
+$('typeBox').addEventListener('input', () => {
+  const op = chosenOp();
+  if (op) changeLive({ ...op, text: $('typeBox').value });
+});
+$('typeBox').addEventListener('blur', () => {
+  $('typeBox').hidden = true;
+  settleLive('Texto');
+});
+$('typeBox').addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' || (e.key === 'Enter' && (e.ctrlKey || e.metaKey))) $('artCanvas').focus();
+});
+
+/* Camadas da arte aberta. Retoques seguidos contam como uma camada só. */
+function layersIn(art) {
+  const rows = [];
+  for (const entry of art.edits ?? []) {
+    const op = ops.get(bare(entry));
+    const on = entry[0] !== '-';
+    if (objects.isObject(op)) rows.push({ id: bare(entry), op, on, entries: [entry] });
+    else if (rows.at(-1)?.ids) {
+      rows.at(-1).ids.push(bare(entry));
+      rows.at(-1).entries.push(entry);
+      rows.at(-1).on ||= on;
+    } else rows.push({ ids: [bare(entry)], on, entries: [entry] });
+  }
+  return rows;
+}
+function drawInner() {
+  const art = openedArt();
+  if (art) objPanel.drawInner(layersIn(art), { blank: art.scratch, url: art.scratch ? null : (assets.get(art.id).face ??= faceOf(art)) });
+}
+function faceOf(art) {
+  const { original } = assets.get(art.id);
+  const s = Math.min(1, 76 / Math.max(original.width, original.height));
+  return toCanvas(original, Math.max(1, Math.round(original.width * s)), Math.max(1, Math.round(original.height * s))).toDataURL();
+}
+const setLayers = (rows, label) => commit(() => (openedArt().edits = rows.flatMap((r) => r.entries)), label);
+function moveLayer(by) {
+  settleLive();
+  const rows = layersIn(openedArt());
+  const at = rows.findIndex((r) => r.id === chosen);
+  if (at < 0 || !rows[at + by]) return;
+  [rows[at], rows[at + by]] = [rows[at + by], rows[at]];
+  setLayers(rows, by > 0 ? 'Subir camada' : 'Descer camada');
+}
+function toggleLayer(id) {
+  settleLive();
+  const rows = layersIn(openedArt());
+  const row = rows.find((r) => r.id === id || r.ids?.includes(id));
+  row.entries = row.entries.map((x) => (row.on ? `-${bare(x)}` : bare(x)));
+  if (row.id === chosen) chosen = null;
+  setLayers(rows, row.on ? 'Ocultar camada' : 'Mostrar camada');
+}
+
+function act(what) {
+  const op = chosenOp();
+  if (what === 'place') return $('placeIt').click();
+  if (!op) return;
+  const { width, height } = openEdit().img;
+  if (what === 'type') typeText();
+  else if (what === 'more') {
+    openPanel('props');
+    if (PHONE) setTimeout(artView.reveal, 60); // o painel encolhe a área da arte
+  }
+  else if (what === 'up' || what === 'down') moveLayer(what === 'up' ? 1 : -1);
+  else if (what === 'grow') growToFit(op);
+  else if (what === 'del') {
+    forgetLive();
+    const id = chosen;
+    if (!id) return;
+    chosen = null;
+    commit(() => (openedArt().edits = openedArt().edits.filter((x) => x !== id)), 'Excluir objeto');
+  } else if (what === 'dup') {
+    settleLive();
+    const by = Math.round(Math.min(width, height) / 30);
+    createLive({ ...chosenOp(), x: op.x + by, y: op.y + by });
+    settleLive('Duplicar objeto');
+  } else {
+    const [cx, cy] = objects.spot(op, 0.5, 0.5);
+    changeLive({ ...op, ...(what === 'midX' ? { x: op.x + width / 2 - cx } : { y: op.y + height / 2 - cy }) });
+    settleLive('Centralizar');
+  }
+}
+
+/* Colocar imagem dentro da arte aberta. */
+async function placeFiles(files) {
+  const bad = [];
+  for (const file of files) {
+    try {
+      const bmp = await createImageBitmap(file);
+      const s = Math.min(1, Math.sqrt(MAX_PIXELS / 2 / (bmp.width * bmp.height)));
+      const canvas = toCanvas(bmp, Math.max(1, Math.round(bmp.width * s)), Math.max(1, Math.round(bmp.height * s)));
+      bmp.close();
+      if (!editing) return;
+      const src = uid();
+      objects.media.set(src, { blob: s === 1 ? file : undefined, canvas });
+      const { width, height } = openEdit().img;
+      const fit = Math.min((width * 0.8) / canvas.width, (height * 0.8) / canvas.height);
+      createLive(objects.make({ t: 'image', src, name: (file.name ?? 'Imagem').replace(/\.[^.]+$/, ''), x: width / 2, y: height / 2, w: canvas.width * fit, h: canvas.height * fit }));
+      settleLive('Colocar imagem');
+      setTool('move');
+    } catch {
+      bad.push(file.name);
+    }
+  }
+  if (bad.length) notice(`Não consegui abrir ${bad.join(', ')}. Use PNG, JPG ou WebP.`);
+}
+$('placeIt').addEventListener('click', () => {
+  if (!editing && !(selectedArt() ? openArt('move') : newArt('place'))) return;
+  syncTool();
+  $('placeFile').click();
+});
+$('placeFile').addEventListener('change', async () => {
+  const files = [...$('placeFile').files];
+  $('placeFile').value = '';
+  if (files.length) await placeFiles(files);
+});
+
+/* Arte nova, em branco. */
+let afterNew = null; // ferramenta que pediu a arte nova
+const BLANK_PIXELS = PHONE ? 9e6 : MAX_PIXELS; // o celular tem menos memória
+const inCm = (id) => {
+  const v = num($(id).value);
+  return v >= 1 && v <= 150 ? v : null;
+};
+const densityFor = (w, h) => Math.min(core.DPI / 2.54, Math.sqrt(BLANK_PIXELS / (w * h)));
+function noteBlank() {
+  const [w, h] = [inCm('blankW'), inCm('blankH')];
+  $('blankOk').disabled = !w || !h;
+  $('blankNote').textContent = w && h ? `${Math.round(densityFor(w, h) * 2.54)} DPI neste tamanho. O fundo é transparente.` : 'Use medidas de 1 a 150 cm.';
+}
+function newArt(then = null) {
+  settleLive();
+  afterNew = typeof then === 'string' ? then : 'move';
+  let n = 1;
+  while (state.arts.some((a) => a.name === `Arte ${n}`)) n++;
+  $('blankName').value = `Arte ${n}`;
+  if (!$('blankW').value) {
+    $('blankSize').value = PHONE ? '20x28' : '30x40';
+    pickBlank();
+  }
+  noteBlank();
+  $('blank').showModal();
+}
+function pickBlank() {
+  const [w, h] = $('blankSize').value.split('x');
+  if (h) [$('blankW').value, $('blankH').value] = [w.replace('.', ','), h.replace('.', ',')];
+  else $('blankW').focus();
+  noteBlank();
+}
+$('newArt').addEventListener('click', () => newArt());
+$('blankSize').addEventListener('change', pickBlank);
+for (const id of ['blankW', 'blankH']) $(id).addEventListener('input', () => (($('blankSize').value = ''), noteBlank()));
+$('blankNo').addEventListener('click', () => $('blank').close());
+$('blank').querySelector('form').addEventListener('submit', () => {
+  const [w, h] = [inCm('blankW'), inCm('blankH')];
+  if (!w || !h) return;
+  closeArt();
+  const ppcm = densityFor(w, h);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.floor(w * ppcm);
+  canvas.height = Math.floor(h * ppcm);
+  commit(() => {
+    if (state.samples) Object.assign(state, { samples: false, arts: [], pieces: [], auto: true });
+    const art = addArt(canvas, { name: $('blankName').value.trim() || 'Arte', w });
+    art.scratch = true;
+    selected = state.pieces.find((p) => p.art === art.id).id;
+  }, 'Nova arte');
+  openArt(afterNew === 'place' ? 'move' : afterNew);
+  syncTool();
+  draw();
+  if (afterNew === 'place') $('placeFile').click();
+});
+
+/* Aumentar a tela da arte. O conteúdo não muda de tamanho impresso. */
+function growCanvas({ l, t, r, b }) {
+  const art = openedArt() ?? selectedArt();
+  const { original } = assets.get(art.id);
+  const was = art.pad ?? NO_PAD;
+  const pad = { l: was.l + l, t: was.t + t, r: was.r + r, b: was.b + b };
+  if ((original.width + pad.l + pad.r) * (original.height + pad.t + pad.b) > MAX_PIXELS) {
+    pill('A arte ficaria grande demais. Diminua o objeto.');
+    return;
+  }
+  settleLive();
+  artView.clearMarks();
+  commit(() => {
+    art.edits = (art.edits ?? []).map((entry) => {
+      const id = bare(entry);
+      const next = `${root(id)}~${uid()}`;
+      ops.set(next, shifted(ops.get(id), l, t));
+      if (id === chosen) chosen = next;
+      return entry[0] === '-' ? `-${next}` : next;
+    });
+    retouch(art, { pad });
+  }, 'Ampliar a tela');
+}
+/** Quanto o objeto passa de cada lado da arte. */
+function overflow(op) {
+  const { width, height } = openEdit().img;
+  const box = objects.bounds(op);
+  return { l: Math.max(0, -box.x), t: Math.max(0, -box.y), r: Math.max(0, box.x + box.w - width), b: Math.max(0, box.y + box.h - height) };
+}
+const growToFit = (op) => growCanvas(overflow(op));
+const canvasOf = (art) => {
+  const { original } = assets.get(art.id);
+  const p = art.pad ?? NO_PAD;
+  return { w: original.width + p.l + p.r, h: original.height + p.t + p.b };
+};
+function openGrow() {
+  const art = selectedArt();
+  const { w, h } = canvasOf(art);
+  $('growW').value = fmt(w / art.s);
+  $('growH').value = fmt(h / art.s);
+  noteGrow();
+  $('growBox').showModal();
+}
+function growWanted() {
+  const art = selectedArt();
+  const { w, h } = canvasOf(art);
+  const [nw, nh] = [num($('growW').value), num($('growH').value)];
+  if (!(nw > 0 && nh > 0)) return { problem: 'Digite as duas medidas.' };
+  // 0,06 cm de folga: o campo mostra a medida arredondada.
+  if (nw < w / art.s - 0.06 || nh < h / art.s - 0.06) return { problem: `A tela já tem ${fmt(w / art.s)} × ${fmt(h / art.s)} cm. Para diminuir, use o Corte.` };
+  const [dx, dy] = [Math.max(0, Math.round(nw * art.s - w)), Math.max(0, Math.round(nh * art.s - h))];
+  if ((w + dx) * (h + dy) > MAX_PIXELS) return { problem: 'Esta medida é grande demais para a resolução da arte.' };
+  return { l: dx >> 1, r: dx - (dx >> 1), t: dy >> 1, b: dy - (dy >> 1) };
+}
+function noteGrow() {
+  const { problem } = growWanted();
+  $('growNote').textContent = problem ?? '';
+  $('growOk').disabled = Boolean(problem);
+}
+for (const id of ['growW', 'growH']) $(id).addEventListener('input', noteGrow);
+$('growNo').addEventListener('click', () => $('growBox').close());
+$('growBox').querySelector('form').addEventListener('submit', () => {
+  const pad = growWanted();
+  if (!pad.problem) growCanvas(pad);
+});
+
+objPanel.init({
+  chosen: chosenOp,
+  chosenId: () => chosen,
+  scale: () => openedArt()?.s ?? 1,
+  tool: () => tool,
+  outside: () => Object.values(overflow(chosenOp())).some((v) => v > 2),
+  change: changeLive,
+  settle: settleLive,
+  act,
+  toggle: toggleLayer,
+  shapeKind: (kind) => artView.setKind('shape', kind),
+  pickRow: (id) => {
+    if (!objects.isObject(ops.get(id))) return openGroup('edits');
+    if (!['move', 'text', 'shape'].includes(tool)) setTool('move');
+    if (openedArt().edits.includes(id)) choose(id);
+  },
+});
 
 /* Desfoques de menu: um painel pequeno, com o resultado na própria arte. */
 const BLURS = {
@@ -1480,6 +1924,7 @@ function openBlur(kind) {
   if (!editing && !openArt()) return;
   syncTool();
   dropTrial();
+  settleLive();
   const { name, amount, max, start } = BLURS[kind];
   trial = { kind, stroke: null };
   $('blurTitle').textContent = name;
@@ -1535,16 +1980,18 @@ $('edits').addEventListener('click', (e) => {
   else setEdits((list) => list.filter((x) => x !== id && x !== `-${id}`), 'Apagar retoque');
   $('edits').querySelector(`[data-edit-eye="${id}"]`)?.focus({ preventScroll: true });
 });
-$('editsClear').addEventListener('click', () => (dropTrial(), setEdits(() => [], 'Apagar retoques')));
-$('retouchIt').addEventListener('click', () => setTool('brush'));
-$('sheet').addEventListener('dblclick', (e) => e.target.closest('.piece') && setTool('brush'));
+$('editsClear').addEventListener('click', () => (dropTrial(), setEdits((list) => list.filter((id) => objects.isObject(ops.get(id.replace('-', '')))), 'Apagar retoques')));
+$('retouchIt').addEventListener('click', () => openToEdit());
+/** Arte com textos ou formas abre pronta para mover; as outras, para retocar. */
+const openToEdit = () => (objectsIn(selectedArt()).length || selectedArt()?.scratch ? openArt('move') && syncTool() : setTool('brush'));
+$('sheet').addEventListener('dblclick', (e) => e.target.closest('.piece') && openToEdit());
 $('sheetTab').addEventListener('click', closeArt);
 $('artClose').addEventListener('click', closeArt);
 // Estas ações usam a arte pronta, então voltam antes para a folha.
 for (const id of ['save', 'saveOne', 'wearIt', 'inspect', 'variant', 'dup', 'turn', 'pack', 'clear', 'pickIt', 'del']) $(id).addEventListener('click', closeArt, true);
 
 artView.init({
-  begin: (op) => (dropTrial(), startStroke(openEdit().img, op)),
+  begin: (op) => (dropTrial(), settleLive(), startStroke(openEdit().img, op)),
   finish: (stroke) => finishEdit(stroke),
   cancel: takeBack,
   apply: applyEdit,
@@ -1565,6 +2012,20 @@ artView.init({
     if (trial) dropTrial();
   },
   say: (text) => pill(text),
+  objects: () => objectsIn(state.arts.find((a) => a.id === editing), true),
+  overlay: () => live && [live.op, ...live.above.map((id) => ops.get(id))],
+  chosen: chosenOp,
+  chosenId: () => chosen,
+  creating: () => live?.id === NEW,
+  choose,
+  change: changeLive,
+  create: createLive,
+  settle: settleLive,
+  forget: forgetLive,
+  handTo: setTool,
+  type: typeText,
+  typing: () => !$('typeBox').hidden,
+  write: writeAt,
 });
 
 const releaseSpace = () => {
@@ -1710,7 +2171,8 @@ function setPicking(on) {
   if (!el) return;
   // Mostra a arte original, para a cor que já saiu poder ser escolhida também.
   const art = artOf(current());
-  const { original, crop } = assets.get(art.id);
+  const { original } = assets.get(art.id);
+  const crop = cropInOriginal(art);
   if (on) {
     const full = document.createElement('canvas');
     const s = Math.min(1, 1400 / Math.max(crop.w, crop.h));
@@ -1741,7 +2203,8 @@ $('sheet').addEventListener(
     const piece = current();
     if (!piece || !e.target.closest('.piece.on')) return setPicking(false);
     const art = artOf(piece);
-    const { original, crop } = assets.get(art.id);
+    const { original } = assets.get(art.id);
+    const crop = cropInOriginal(art);
     const box = img.getBoundingClientRect();
     // Desfaz o giro da peça para achar o ponto na imagem.
     const u = (e.clientX - box.left) / box.width;
@@ -1768,7 +2231,16 @@ $('file').addEventListener('change', async () => {
 document.addEventListener('dragover', (e) => e.preventDefault());
 document.addEventListener('drop', (e) => {
   e.preventDefault();
-  addFiles(e.dataTransfer.files);
+  if (editing) placeFiles(e.dataTransfer.files);
+  else addFiles(e.dataTransfer.files);
+});
+// Colar uma imagem copiada: dentro da arte aberta, ou como arte nova na folha.
+document.addEventListener('paste', (e) => {
+  const files = [...(e.clipboardData?.files ?? [])].filter((f) => f.type.startsWith('image/'));
+  if (!files.length || document.querySelector('dialog[open]')) return;
+  e.preventDefault();
+  if (editing) placeFiles(files);
+  else addFiles(files);
 });
 
 /* ---------- salvar ---------- */
@@ -1927,6 +2399,12 @@ async function start() {
       state = { ...state, ...saved.state };
       state.arts = state.arts.map((a) => ({ edits: [], ...UNTOUCHED, ...a }));
       for (const [id, op] of saved.ops ?? []) ops.set(id, op);
+      for (const [src, blob] of saved.pictures ?? []) {
+        const bmp = await createImageBitmap(blob);
+        objects.media.set(src, { blob, canvas: toCanvas(bmp, bmp.width, bmp.height) });
+      }
+      await fonts.restoreFonts();
+      await Promise.race([Promise.all([...ops.values()].map(fonts.ready)), new Promise((ok) => setTimeout(ok, 6000))]);
       for (const art of state.arts) {
         settle(art);
         art.s ??= assets.get(art.id).base.width / art.w; // projetos salvos antes de existir a escala
@@ -1937,6 +2415,7 @@ async function start() {
       assets.clear();
     }
   }
+  await fonts.restoreFonts();
   await Promise.race([document.fonts.load('800 40px Archivo').catch(() => {}), new Promise((ok) => setTimeout(ok, 1500))]);
   for (const s of samples()) addArt(s.canvas, s);
   state.samples = true;
@@ -1950,6 +2429,12 @@ initShell({
   openBlur,
   closeArt,
   arts: artView,
+  hasObject: () => Boolean(chosen),
+  duplicate: () => (chosen ? act('dup') : editing ? pill('Escolha antes o texto, a forma ou a imagem.') : $('dup').click()),
+  remove: () => (chosen ? act('del') : editing ? artView.clearSelection() : $('del').click()),
+  act,
+  canvasSize: () => openGrow(),
+  newArt: () => newArt(),
   recipe: (r) => useRecipe(r),
   toggleArt: () => toggleArt(selectedArt().id),
   deselect: () => {

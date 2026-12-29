@@ -1,5 +1,5 @@
 // Leva o beta para o site principal: `npm run promover`.
-// Troca css, js, img e test da raiz pelos do beta e ajusta o que é diferente no index.html.
+// Troca css, js, img, fonts, licenses e test da raiz pelos do beta e ajusta o que é diferente no index.html.
 // A versão anterior continua no histórico do Git. A pasta beta não muda.
 import { cpSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -20,7 +20,7 @@ export function pageForMain(html) {
 
 export function promote(root) {
   const page = pageForMain(readFileSync(join(root, 'beta/index.html'), 'utf8')); // antes de apagar qualquer coisa
-  for (const dir of ['css', 'js', 'img', 'test']) {
+  for (const dir of ['css', 'js', 'img', 'fonts', 'licenses', 'test']) {
     rmSync(join(root, dir), { recursive: true, force: true });
     cpSync(join(root, 'beta', dir), join(root, dir), { recursive: true });
   }

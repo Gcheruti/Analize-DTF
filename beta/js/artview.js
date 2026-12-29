@@ -2,6 +2,7 @@
 // Os retoques vão para quem abriu a arte (`host`), que os guarda e desfaz.
 
 import * as pixels from './retouch.js';
+import * as objects from './objects.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('artCanvas');
@@ -13,8 +14,11 @@ export const LABELS = {
   brush: 'Pincel', eraser: 'Borracha', clone: 'Carimbo', heal: 'Recuperação', blur: 'Desfoque', sharpen: 'Nitidez', smudge: 'Borrar',
   dodge: 'Clarear', burn: 'Escurecer', sat: 'Saturar', desat: 'Dessaturar', fill: 'Preencher', clear: 'Apagar seleção', crop: 'Cortar',
   gauss: 'Desfoque gaussiano', motion: 'Desfoque de movimento', zoom: 'Desfoque de zoom',
+  ...objects.TYPES,
 };
-export const ART_TOOLS = ['select', 'crop', 'heal', 'brush', 'clone', 'eraser', 'bucket', 'focus', 'tone'];
+export const ART_TOOLS = ['text', 'shape', 'select', 'crop', 'heal', 'brush', 'clone', 'eraser', 'bucket', 'focus', 'tone'];
+/** Ferramentas que mostram as alças do objeto escolhido. */
+const HANDLING = ['move', 'text', 'shape'];
 const STROKES = ['heal', 'brush', 'clone', 'eraser', 'focus', 'tone'];
 
 let host;
@@ -35,7 +39,7 @@ let mouse = null;
 
 /** Opções de cada ferramenta. O tamanho nulo é escolhido conforme a arte. */
 const options = {
-  kind: { select: 'rect', focus: 'blur', tone: 'dodge' },
+  kind: { select: 'rect', focus: 'blur', tone: 'dodge', shape: 'rect' },
   mode: 'new',
   size: { heal: null, brush: null, clone: null, eraser: null, focus: null, tone: null },
   hard: { heal: 0.8, brush: 1, clone: 0.8, eraser: 1, focus: 0.4, tone: 0.2 },
@@ -53,6 +57,8 @@ const size = () => ({ w: canvas.clientWidth, h: canvas.clientHeight });
 const phone = () => matchMedia('(max-width: 760px)').matches;
 const active = () => (host.panning() ? 'hand' : tool);
 export const isOpen = () => Boolean(art);
+/** O canvas mostrado, para quem abriu saber se ainda é o certo. */
+export const shows = (c) => art?.canvas === c;
 export const zoomPercent = () => Math.round(zoom * 100);
 /** Onde a arte está na tela, para as réguas. */
 export const place = () => {
@@ -75,6 +81,14 @@ export function setZoom(z, x = size().w / 2, y = size().h / 2) {
   const next = Math.max(0.02, Math.min(MAX_ZOOM, z));
   pan = { x: x - ((x - pan.x) * next) / zoom, y: y - ((y - pan.y) * next) / zoom };
   zoom = next;
+  changed();
+}
+/** Leva o objeto escolhido para o meio da área visível. */
+export function reveal() {
+  const op = art && host.chosen();
+  if (!op) return;
+  const [x, y] = objects.spot(op, 0.5, 0.5);
+  pan = { x: size().w / 2 - x * zoom, y: Math.max(60, size().h * 0.35) - y * zoom };
   changed();
 }
 export const zoomBy = (k) => setZoom(zoom * k);
@@ -141,11 +155,14 @@ function paint() {
   g.fillRect(pan.x, pan.y, aw, ah);
   g.imageSmoothingEnabled = zoom < 3;
   g.imageSmoothingQuality = 'high';
-  g.drawImage(art.canvas, pan.x, pan.y, aw, ah);
+  const over = host.overlay();
+  if (over) drawLive(over, ratio, aw, ah);
+  else g.drawImage(art.canvas, pan.x, pan.y, aw, ah);
   if (trail) drawTrail();
   if (crop) drawCrop(w, h);
   if (ants) drawAnts();
   if (draft) drawDraft();
+  if (HANDLING.includes(tool)) drawObject();
   if (tool === 'clone' && source) drawSource();
   if (mouse && STROKES.includes(active()) && !placing) {
     twoTone(() => {
@@ -154,6 +171,192 @@ function paint() {
       g.stroke();
     });
   }
+}
+
+let sheet; // folha de rascunho do tamanho da tela
+/** A arte com o objeto que está sendo mexido e os que ficam por cima dele. */
+function drawLive(over, ratio, aw, ah) {
+  sheet ??= document.createElement('canvas');
+  sheet.width = canvas.width;
+  sheet.height = canvas.height;
+  const s = sheet.getContext('2d');
+  s.imageSmoothingEnabled = zoom < 3;
+  s.imageSmoothingQuality = 'high';
+  s.drawImage(art.canvas, pan.x * ratio, pan.y * ratio, aw * ratio, ah * ratio);
+  for (const op of over) objects.compose(s, op, { x: pan.x * ratio, y: pan.y * ratio, k: zoom * ratio });
+  g.save();
+  g.beginPath();
+  g.rect(pan.x, pan.y, aw, ah);
+  g.clip();
+  g.drawImage(sheet, 0, 0, canvas.width / ratio, canvas.height / ratio);
+  g.restore();
+}
+
+/* ---------- objetos: alças para mover, girar e dimensionar ---------- */
+
+const HANDLES = [[0, 0], [1, 0], [1, 1], [0, 1], [0.5, 0], [1, 0.5], [0.5, 1], [0, 0.5]];
+let guides = null; // linhas do centro, mostradas quando o objeto encaixa nelas
+
+/** Alça de girar: fora da caixa, acima do meio do topo. */
+function turnHandle(op) {
+  const [x, y] = toScreen(objects.spot(op, 0.5, 0));
+  const a = (op.rot * Math.PI) / 180;
+  const gap = phone() ? 34 : 26;
+  return [x + Math.sin(a) * gap, y - Math.cos(a) * gap];
+}
+
+function drawObject() {
+  if (guides) {
+    g.strokeStyle = '#ff4fa3';
+    g.lineWidth = 1;
+    g.beginPath();
+    if (guides.x) g.rect(pan.x + (art.width * zoom) / 2, pan.y, 0, art.height * zoom);
+    if (guides.y) g.rect(pan.x, pan.y + (art.height * zoom) / 2, art.width * zoom, 0);
+    g.stroke();
+  }
+  const op = host.chosen();
+  if (!op) return;
+  const at = HANDLES.map(([u, v]) => toScreen(objects.spot(op, u, v)));
+  const turn = turnHandle(op);
+  const frame = () => {
+    g.beginPath();
+    for (const p of at.slice(0, 4)) g.lineTo(...p);
+    g.closePath();
+    g.moveTo(...at[4]);
+    g.lineTo(...turn);
+    g.stroke();
+  };
+  g.strokeStyle = '#0008';
+  g.lineWidth = 3;
+  frame();
+  g.strokeStyle = '#4a9cff';
+  g.lineWidth = 1.5;
+  frame();
+  g.fillStyle = '#fff';
+  const r = phone() ? 6 : 4.5;
+  for (const p of [...sideRoom(at) ? at : at.slice(0, 4), turn]) {
+    g.beginPath();
+    if (p === turn) g.arc(...p, r + 1, 0, 2 * Math.PI);
+    else g.rect(p[0] - r, p[1] - r, 2 * r, 2 * r);
+    g.fill();
+    g.stroke();
+  }
+}
+/** Em objeto pequeno na tela, só os cantos aparecem: as alças do meio ficariam umas sobre as outras. */
+const sideRoom = (at) => Math.min(Math.hypot(at[0][0] - at[1][0], at[0][1] - at[1][1]), Math.hypot(at[0][0] - at[3][0], at[0][1] - at[3][1])) > (phone() ? 60 : 36);
+
+const hitObject = (at, slack) => host.objects().findLast(({ op }) => objects.contains(op, at.x, at.y, slack))?.id ?? null;
+
+/** Começa a mover, girar ou dimensionar. Devolve a função que acompanha o ponteiro, ou null. */
+function grabObject(p, e) {
+  const op = host.chosen();
+  if (!op) return null;
+  const reach = e.pointerType === 'mouse' ? 9 : 22;
+  const near = (q) => Math.hypot(q[0] - p.x, q[1] - p.y) <= reach;
+  if (near(turnHandle(op))) {
+    const [cx, cy] = toScreen(objects.spot(op, 0.5, 0.5));
+    const first = Math.atan2(p.y - cy, p.x - cx);
+    return follow((to, ev) => {
+      let rot = op.rot + ((Math.atan2(to.y - cy, to.x - cx) - first) * 180) / Math.PI;
+      const step = ev.shiftKey ? 15 : 45;
+      const close = Math.round(rot / step) * step;
+      if (ev.shiftKey || Math.abs(rot - close) < 2.5) rot = close;
+      rot = Math.round(((((rot + 180) % 360) + 360) % 360 - 180) * 10) / 10;
+      host.change(objects.pinned(op, { rot }));
+    }, 'Girar');
+  }
+  const at = HANDLES.map(([u, v]) => toScreen(objects.spot(op, u, v)));
+  const count = sideRoom(at) ? 8 : 4;
+  const i = at.findIndex((q, k) => k < count && near(q));
+  if (i < 0) return null;
+  const [u, v] = HANDLES[i];
+  const [pu, pv] = [1 - u, 1 - v]; // o canto oposto fica parado
+  const box = objects.boxOf(op);
+  const anchor = objects.spot(op, pu, pv);
+  const from = objects.toLocal({ ...op, x: anchor[0], y: anchor[1] }, ...Object.values(toArt(p)));
+  return follow((to, ev) => {
+    const now = objects.toLocal({ ...op, x: anchor[0], y: anchor[1] }, ...Object.values(toArt(to)));
+    const least = 4 / Math.max(box.w, box.h);
+    let [kx, ky] = [1, 1];
+    if (i >= 4) {
+      if (u !== 0.5) kx = Math.max(least, now[0] / from[0]);
+      else ky = Math.max(least, now[1] / from[1]);
+    } else if (ev.shiftKey && op.t !== 'text') [kx, ky] = [Math.max(least, now[0] / from[0]), Math.max(least, now[1] / from[1])];
+    else kx = ky = Math.max(least, (now[0] * from[0] + now[1] * from[1]) / (from[0] ** 2 + from[1] ** 2));
+    host.change(objects.pinned(op, objects.scaled(op, kx, ky), pu, pv));
+  }, 'Dimensionar');
+}
+
+/** Arrasta o objeto escolhido, encaixando no centro da arte. */
+function moveObject(p) {
+  const op = host.chosen();
+  const from = toArt(p);
+  const [cx, cy] = objects.spot(op, 0.5, 0.5);
+  return follow((to, ev) => {
+    const q = toArt(to);
+    let [dx, dy] = [q.x - from.x, q.y - from.y];
+    if (ev.shiftKey) Math.abs(dx) > Math.abs(dy) ? (dy = 0) : (dx = 0);
+    const [ox, oy] = [art.width / 2 - cx - dx, art.height / 2 - cy - dy];
+    const near = 6 / zoom;
+    guides = { x: Math.abs(ox) < near, y: Math.abs(oy) < near };
+    if (guides.x) dx += ox;
+    if (guides.y) dy += oy;
+    host.change({ ...op, x: op.x + dx, y: op.y + dy });
+  }, 'Mover');
+}
+
+/** Um arrasto só vale depois de sair um pouco do lugar; antes disso é um toque. */
+function follow(use, label) {
+  let start = null;
+  let went = false;
+  const run = (to, e) => {
+    start ??= to;
+    went ||= Math.hypot(to.x - start.x, to.y - start.y) > 3;
+    if (went) use(to, e);
+  };
+  run.end = () => {
+    guides = null;
+    if (went) host.settle(label);
+    return went;
+  };
+  run.drop = () => {
+    guides = null;
+    host.forget();
+  };
+  return run;
+}
+
+/** Desenha uma forma nova puxando de um canto ao outro. Um clique solto faz uma de tamanho médio. */
+function drawShape(p) {
+  const from = toArt(p);
+  const kind = options.kind.shape;
+  const side = Math.min(art.width, art.height) * 0.3;
+  const flatKind = kind === 'line' ? 0.04 : { arrow: 0.5, ribbon: 0.3, balloon: 0.75 }[kind] ?? 1;
+  const born = (x, y, w, h) => objects.make({ t: 'shape', kind, x, y, w, h, round: 0, color: colors.front });
+  const run = (to, e) => {
+    const q = toArt(to);
+    let [w, h] = [Math.abs(q.x - from.x), Math.abs(q.y - from.y)];
+    if (Math.hypot(w, h) * zoom < 6) return;
+    if (kind === 'line') {
+      // A linha segue o ponteiro em qualquer ângulo.
+      const length = Math.hypot(w, h);
+      let rot = (Math.atan2(q.y - from.y, q.x - from.x) * 180) / Math.PI;
+      if (e.shiftKey) rot = Math.round(rot / 15) * 15;
+      const a = (rot * Math.PI) / 180;
+      const op = born(from.x + (Math.cos(a) * length) / 2, from.y + (Math.sin(a) * length) / 2, length, Math.max(3, side * 0.03));
+      return host.create({ ...op, rot: Math.round(rot * 10) / 10 });
+    }
+    if (e.shiftKey) w = h = Math.max(w, h);
+    [w, h] = [Math.max(w, 2), Math.max(h, 2)];
+    host.create(born(from.x + (Math.sign(q.x - from.x) || 1) * w / 2, from.y + (Math.sign(q.y - from.y) || 1) * h / 2, w, h));
+  };
+  run.end = () => {
+    if (!host.creating()) host.create(born(from.x, from.y, side, side * flatKind));
+    host.settle(objects.SHAPES[kind]);
+    host.handTo('move');
+  };
+  run.drop = () => host.forget();
+  return run;
 }
 
 function drawTrail() {
@@ -438,6 +641,7 @@ const spread = () => {
 canvas.addEventListener('pointerdown', (e) => {
   if (!art || e.button > 1) return;
   e.preventDefault();
+  const typing = host.typing(); // o toque fora da caixa só termina o texto
   canvas.focus({ preventScroll: true });
   canvas.setPointerCapture(e.pointerId);
   const p = here(e);
@@ -446,6 +650,7 @@ canvas.addEventListener('pointerdown', (e) => {
   if (fingers.size === 2) {
     // O segundo dedo vira zoom, e o que o primeiro começou é descartado.
     cancelStroke();
+    drag?.drop?.();
     draft = drag = null;
     pinch = { ...spread(), zoom };
     draw();
@@ -460,6 +665,33 @@ canvas.addEventListener('pointerdown', (e) => {
       pan = { x: from.x + to.x - p.x, y: from.y + to.y - p.y };
       changed();
     };
+  } else if (HANDLING.includes(now)) {
+    const slack = e.pointerType === 'mouse' ? 2 / zoom : 10 / zoom;
+    drag = grabObject(p, e);
+    if (drag) return drag(p, e);
+    if (now === 'shape') drag = drawShape(p);
+    else {
+      const id = hitObject(at, slack);
+      const again = id && id === host.chosenId();
+      host.choose(id);
+      if (id) {
+        const pull = moveObject(p);
+        drag = (to, ev) => pull(to, ev);
+        drag.drop = pull.drop;
+        drag.end = () => {
+          if (!pull.end() && (now === 'text' || (again && e.pointerType !== 'mouse'))) host.type();
+        };
+        drag(p, e);
+      } else if (now === 'text' && typing) drag = null;
+      else if (now === 'text') drag = Object.assign(() => {}, { end: () => host.write(at) });
+      else {
+        const from = { ...pan };
+        drag = (to) => {
+          pan = { x: from.x + to.x - p.x, y: from.y + to.y - p.y };
+          changed();
+        };
+      }
+    }
   } else if (now === 'zoom') setZoom(e.altKey ? zoom / 1.6 : zoom * 1.6, p.x, p.y);
   else if (now === 'pick' || (now === 'brush' && e.altKey)) pick(at);
   else if (now === 'clone' && (e.altKey || placing)) {
@@ -516,7 +748,7 @@ canvas.addEventListener('pointermove', (e) => {
     if (e.pointerType === 'touch') mouse = p;
     const steps = e.getCoalescedEvents?.() ?? [];
     for (const s of steps.length ? steps : [e]) extend(toArt(here(s)), pressureOf(s));
-  } else drag?.(p);
+  } else drag?.(p, e);
 });
 
 function release(e, cancelled) {
@@ -530,14 +762,18 @@ function release(e, cancelled) {
     if (cancelled) cancelStroke();
     else endStroke();
   }
-  const { end } = drag ?? {};
+  const { end, drop } = drag ?? {};
   drag = null;
-  if (cancelled) draft = null;
+  if (cancelled) {
+    draft = null;
+    drop?.();
+  }
   else end?.();
   draw();
 }
 canvas.addEventListener('pointerup', (e) => release(e, false));
 canvas.addEventListener('pointercancel', (e) => release(e, true));
+canvas.addEventListener('dblclick', () => art && tool === 'move' && host.chosen()?.t === 'text' && host.type());
 canvas.addEventListener('pointerleave', () => {
   mouse = null;
   draw();
@@ -583,6 +819,7 @@ export function syncOptions() {
   $('keepEdge').checked = options.keep;
   $('aligned').checked = options.aligned;
   $('toneRange').value = options.range;
+  $('shapeKind').value = options.kind.shape;
   $('cropRatio').value = options.ratio;
   setPlacing(placing);
   $('frontColor').value = colors.front;
@@ -642,13 +879,19 @@ export function setTool(name) {
 /* ---------- abrir e fechar ---------- */
 
 export function open(given) {
-  const same = art && art.id === given.id;
+  const same = art && art.id === given.id && art.width === given.width && art.height === given.height;
   art = given;
   if (same) return draw();
   Object.assign(options.size, { heal: null, brush: null, clone: null, eraser: null, focus: null, tone: null });
   source = offset = null;
   setSelection(null);
   fit();
+}
+
+/** Esquece seleção e origem do carimbo, que valiam para o tamanho antigo da arte. */
+export function clearMarks() {
+  source = offset = crop = null;
+  setSelection(null);
 }
 
 export function close() {
@@ -698,7 +941,15 @@ export function init(given) {
   $('selCrop').addEventListener('click', cropToSelection);
   canvas.addEventListener('keydown', (e) => {
     if (!art) return;
-    if (e.key === 'Enter' && crop) applyCrop();
+    const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+    const op = HANDLING.includes(tool) && host.chosen();
+    if (arrow && op) {
+      const by = (e.shiftKey ? 10 : 1) * Math.max(1, Math.round(1 / zoom));
+      host.change({ ...op, x: op.x + arrow[0] * by, y: op.y + arrow[1] * by });
+      host.settle('Mover');
+    } else if (e.key === 'Enter' && op?.t === 'text') host.type();
+    else if (e.key === 'Escape' && op) host.choose(null);
+    else if (e.key === 'Enter' && crop) applyCrop();
     else if (e.key === 'Escape') {
       cancelStroke();
       if (placing) setPlacing(false);

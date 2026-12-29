@@ -11,11 +11,15 @@ const needsArt = (label, run, keys) => ({ label, keys, run, off: () => !api.view
 const group = (name, label) => needsArt(label, () => openGroup(name));
 /** Itens que dependem de uma área selecionada na arte aberta. */
 const selected = (label, run, keys) => ({ label, keys, run, off: () => !document.body.classList.contains('selected') });
+/** Itens do texto, forma ou imagem escolhido na arte aberta. */
+const chosen = (label, what, keys) => ({ label, keys, run: () => api.act(what), off: () => !api.hasObject() });
 const LINE = null;
 
 const MENUS = {
   Arquivo: () => [
+    { label: 'Nova arte em branco…', keys: 'Alt+N', run: () => api.newArt() },
     cmd('add', 'Abrir artes…', 'Ctrl+O'),
+    { label: 'Colocar imagem na arte…', run: press('placeIt') },
     { label: 'Nova folha', run: press('clear') },
     LINE,
     cmd('save', 'Salvar como…', 'Ctrl+S'),
@@ -42,19 +46,25 @@ const MENUS = {
     needsArt('Cortar a arte', () => api.setTool('crop'), 'C'),
     selected('Cortar pela seleção', () => api.arts.cropToSelection()),
     LINE,
+    needsArt('Tamanho da tela da arte…', () => api.canvasSize()),
     { label: 'Tamanho da folha…', run: () => openPanel('sheet', true) },
     { label: 'Virar a folha', run: press('flip'), off: () => $('flip').disabled },
     LINE,
     needsArt('Análise da arte', () => openPanel('report', true)),
   ],
   Camada: () => [
-    needsArt('Retocar arte', press('retouchIt')),
+    needsArt('Editar arte', press('retouchIt')),
     group('edits', 'Lista de retoques…'),
     LINE,
-    needsArt('Duplicar na folha', press('dup'), 'Ctrl+J'),
+    chosen('Duplicar objeto', 'dup', 'Ctrl+J'),
+    chosen('Subir objeto', 'up', 'Ctrl+]'),
+    chosen('Descer objeto', 'down', 'Ctrl+['),
+    chosen('Excluir objeto', 'del', 'Delete'),
+    LINE,
+    needsArt('Duplicar na folha', press('dup')),
     needsArt('Criar outra versão', press('variant')),
     needsArt(api.view().art?.hidden ? 'Mostrar camada' : 'Ocultar camada', api.toggleArt, 'Ctrl+,'),
-    needsArt('Excluir', press('del'), 'Delete'),
+    needsArt('Excluir da folha', press('del')),
     LINE,
     group('edge', 'Contorno e brilho…'),
     group('knock', 'Vazar ou separar uma cor…'),
@@ -138,7 +148,7 @@ function deselect() {
   else if (!api.view().editing) api.deselect();
 }
 /** Delete apaga a área selecionada na arte aberta; na folha, exclui a arte. */
-const erase = () => (api.view().editing ? api.arts.clearSelection() : $('del').click());
+const erase = () => api.remove();
 function pickKind(tool, kind) {
   api.arts.setKind(tool, kind);
   api.setTool(tool);
@@ -146,6 +156,7 @@ function pickKind(tool, kind) {
 
 function transform() {
   openPanel('props', true);
+  if (api.hasObject()) return document.querySelector('#obBox [data-ob=w]').focus();
   $('artW').focus();
   $('artW').select();
 }
@@ -279,7 +290,7 @@ function markPanels() {
   }
 }
 
-function openGroup(name) {
+export function openGroup(name) {
   openPanel('adjust');
   const el = document.querySelector(`.group[data-group=${name}]`);
   el.open = true;
@@ -299,7 +310,12 @@ function arrangePanels() {
 const KEYS = [
   ['ctrl+o', press('add')],
   ['ctrl+s', press('save')],
-  ['ctrl+j', press('dup')],
+  ['ctrl+j', () => api.duplicate()],
+  ['alt+n', () => api.newArt()],
+  ['ctrl+]', () => api.act('up')],
+  ['ctrl+[', () => api.act('down')],
+  ['t', () => api.setTool('text')],
+  ['u', () => api.setTool('shape')],
   ['ctrl+t', transform],
   ['ctrl+d', deselect],
   ['ctrl+a', () => inArt(() => api.arts.selectAll())],
@@ -340,7 +356,7 @@ const KEYS = [
 const NEEDS_ART = new Set(['ctrl+j', 'ctrl+t', 'ctrl+d', 'ctrl+,', 'delete', 'backspace', 'i', 'ctrl+a', 'm', 'l', 'w', 'c', 'j', 'b', 's', 'e', 'g', 'r', 'o']);
 
 function onKey(e) {
-  if (e.defaultPrevented || document.querySelector('dialog[open]')) return;
+  if (e.defaultPrevented || document.querySelector('dialog[open]') || e.target.closest('textarea')) return;
   const ctrl = e.ctrlKey || e.metaKey;
   const plain = !ctrl && !e.altKey;
   if (plain && !/^F\d/.test(e.key) && e.target.closest('input:not([type=checkbox], [type=range]), select, [role=menu]')) return;
@@ -355,9 +371,9 @@ function onKey(e) {
 }
 
 const HELP = [
-  ['V', 'Mover na folha'], ['M, L, W', 'Seleção, laço e varinha'], ['C', 'Corte'], ['J', 'Recuperação'], ['B', 'Pincel'], ['S', 'Carimbo (Alt e clique define a origem)'], ['E', 'Borracha'], ['G', 'Balde'], ['R', 'Desfoque, nitidez e borrar'], ['O', 'Clarear, escurecer e esponja'],
+  ['V', 'Mover, girar e dimensionar'], ['T', 'Texto'], ['U', 'Formas'], ['Alt+N', 'Nova arte em branco'], ['M, L, W', 'Seleção, laço e varinha'], ['C', 'Corte'], ['J', 'Recuperação'], ['B', 'Pincel'], ['S', 'Carimbo (Alt e clique define a origem)'], ['E', 'Borracha'], ['G', 'Balde'], ['R', 'Desfoque, nitidez e borrar'], ['O', 'Clarear, escurecer e esponja'],
   ['[ e ]', 'Tamanho do pincel'], ['X e D', 'Trocar e restaurar as cores'], ['Ctrl+D', 'Desmarcar'], ['I', 'Conta-gotas'], ['H ou espaço', 'Mão'], ['Z', 'Zoom (Alt afasta)'], ['Roda do mouse', 'Zoom no ponto'],
-  ['Setas', 'Mover a arte 1 mm (Shift: 1 cm)'], ['Ctrl+T', 'Medidas da arte'], ['Ctrl+J', 'Duplicar na folha'], ['Ctrl+,', 'Mostrar ou ocultar camada'],
+  ['Setas', 'Mover a arte 1 mm (Shift: 1 cm)'], ['Ctrl+T', 'Medidas da arte'], ['Ctrl+J', 'Duplicar'], ['Ctrl+] e Ctrl+[', 'Subir e descer o objeto'], ['Ctrl+,', 'Mostrar ou ocultar camada'],
   ['Ctrl+Z', 'Desfazer'], ['Ctrl+Shift+Z', 'Refazer'], ['Ctrl+0', 'Folha inteira'], ['Ctrl+1', 'Encaixar arte na tela'], ['F7', 'Mostrar ou esconder painéis'],
 ];
 

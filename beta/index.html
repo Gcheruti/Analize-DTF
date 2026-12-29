@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>Folha DTF</title>
 <meta name="claude:search" content="Editor de folhas para impressão DTF. A pessoa envia artes, tem cada imagem preparada automaticamente e editável, vê uma análise de DPI, transparência e detalhes finos, remove o fundo liso, define tamanho e quantidade, encaixa tudo em folha A4, A3, A1 ou no rolo de filme aplica retícula, desgaste, respiros e outras técnicas, vê a arte em uma camiseta com cor editável e salva em PNG, PSD com camadas, PDF, TIFF, ZIP ou JPG. Tela escura no estilo de editor de imagens, com ferramentas à esquerda, réguas e painéis à direita. Também conhecido como analisador de arte DTF, gang sheet builder ou montador de folha DTF.">
-<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="viewport" content="width=device-width, initial-scale=1, interactive-widget=resizes-content">
 <meta name="robots" content="noindex"><!-- só no beta -->
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@800&family=Source+Sans+3:wght@400..700&display=swap">
 <link rel="stylesheet" href="css/site.css">
@@ -41,6 +41,29 @@
   <div data-for="pick" data-at="art" hidden>
     <span class="now" title="Conta-gotas"><svg aria-hidden="true"><use href="img/icones.svg#pipette"/></svg></span>
     <span class="hint">Clique na arte para usar a cor no pincel e no balde.</span>
+  </div>
+  <div data-for="text" hidden><span class="now" title="Texto"><svg aria-hidden="true"><use href="img/icones.svg#type"/></svg></span></div>
+  <div data-for="shape" hidden>
+    <span class="now" title="Forma"><svg aria-hidden="true"><use href="img/icones.svg#shapes"/></svg></span>
+    <label class="mini">Forma<select id="shapeKind"></select></label>
+  </div>
+  <div data-for="move text shape" data-at="art" id="obBar" hidden>
+    <span id="obHint" class="hint"></span>
+    <span class="obset" data-obfor="text">
+      <button type="button" class="fontBtn" data-font></button>
+      <label class="mini">Tamanho<input class="px" data-ob="size" inputmode="decimal" autocomplete="off" aria-label="Tamanho em pontos"> pt</label>
+      <button type="button" class="icon" data-flip="bold" title="Negrito" aria-label="Negrito"><svg aria-hidden="true"><use href="img/icones.svg#bold"/></svg></button>
+      <button type="button" class="icon" data-flip="italic" title="Itálico" aria-label="Itálico"><svg aria-hidden="true"><use href="img/icones.svg#italic"/></svg></button>
+      <button type="button" data-act="type">Editar texto</button>
+    </span>
+    <span class="obset" data-obfor="text shape"><input type="color" data-ob="color" title="Cor" aria-label="Cor"></span>
+    <span class="obset" data-obfor="text shape image">
+      <button type="button" class="icon" data-act="midX" title="Centralizar na largura da arte" aria-label="Centralizar na largura da arte"><svg aria-hidden="true"><use href="img/icones.svg#align-center-vertical"/></svg></button>
+      <button type="button" class="icon" data-act="midY" title="Centralizar na altura da arte" aria-label="Centralizar na altura da arte"><svg aria-hidden="true"><use href="img/icones.svg#align-center-horizontal"/></svg></button>
+      <button type="button" class="icon" data-act="dup" title="Duplicar (Ctrl+J)" aria-label="Duplicar"><svg aria-hidden="true"><use href="img/icones.svg#copy"/></svg></button>
+      <button type="button" class="icon" data-act="del" title="Excluir (Delete)" aria-label="Excluir"><svg aria-hidden="true"><use href="img/icones.svg#trash-2"/></svg></button>
+      <button type="button" data-act="more">Mais ajustes</button>
+    </span>
   </div>
   <div data-for="select" hidden>
     <span class="seg"><button type="button" data-kind="rect">Retângulo</button><button type="button" data-kind="ellipse">Elipse</button><button type="button" data-kind="lasso">Laço</button><button type="button" data-kind="wand">Varinha</button></span>
@@ -120,8 +143,12 @@
   <div class="toolbar" role="toolbar" aria-label="Ferramentas" aria-orientation="vertical">
     <button id="slim" type="button" class="slim" aria-expanded="true" title="Mostrar ou esconder os nomes" aria-label="Mostrar os nomes das ferramentas"><svg aria-hidden="true"><use href="img/icones.svg#chevrons-left"/></svg></button>
     <button type="button" data-do="add" title="Abrir artes do aparelho (Ctrl+O)"><svg aria-hidden="true"><use href="img/icones.svg#folder-open"/></svg><span>Abrir</span></button>
+    <button type="button" id="newArt" title="Criar uma arte do zero, em branco"><svg aria-hidden="true"><use href="img/icones.svg#file-plus"/></svg><span>Nova arte</span></button>
     <hr>
-    <button type="button" data-tool-pick="move" title="Mover e redimensionar na folha (V)"><svg aria-hidden="true"><use href="img/icones.svg#move"/></svg><span>Mover</span></button>
+    <button type="button" data-tool-pick="move" title="Mover, girar e redimensionar (V)"><svg aria-hidden="true"><use href="img/icones.svg#move"/></svg><span>Mover</span></button>
+    <button type="button" data-tool-pick="text" title="Escrever na arte (T)"><svg aria-hidden="true"><use href="img/icones.svg#type"/></svg><span>Texto</span></button>
+    <button type="button" data-tool-pick="shape" title="Desenhar formas: retângulo, estrela, coração, faixa e outras (U)"><svg aria-hidden="true"><use href="img/icones.svg#shapes"/></svg><span>Formas</span></button>
+    <button type="button" data-do="placeIt" title="Colocar uma imagem dentro da arte aberta"><svg aria-hidden="true"><use href="img/icones.svg#image-plus"/></svg><span>Imagem</span></button>
     <button type="button" data-tool-pick="select" data-needs="seen" title="Selecionar parte da arte: retângulo, elipse, laço ou varinha (M, L, W)"><svg aria-hidden="true"><use href="img/icones.svg#lasso-select"/></svg><span>Seleção</span></button>
     <button type="button" data-tool-pick="crop" data-needs="seen" title="Cortar a arte (C)"><svg aria-hidden="true"><use href="img/icones.svg#crop"/></svg><span>Corte</span></button>
     <button type="button" data-tool-pick="pick" data-needs="seen" title="Pegar uma cor da arte (I)"><svg aria-hidden="true"><use href="img/icones.svg#pipette"/></svg><span>Conta-gotas</span></button>
@@ -181,9 +208,10 @@
         <p id="blurWhere" class="hint"></p>
         <div class="row2"><button id="blurCancel" type="button">Cancelar</button><button id="blurOk" type="button" class="main">Aplicar</button></div>
       </section>
+      <textarea id="typeBox" rows="2" placeholder="Escreva aqui" aria-label="Texto" spellcheck="false" hidden></textarea>
       <p id="pill" role="status" hidden></p>
       <div class="taskbar" id="taskbar" role="toolbar" aria-label="Ações da arte selecionada" hidden>
-        <button type="button" data-do="retouchIt" data-needs="seen"><svg aria-hidden="true"><use href="img/icones.svg#brush"/></svg>Retocar</button>
+        <button type="button" data-do="retouchIt" data-needs="seen"><svg aria-hidden="true"><use href="img/icones.svg#brush"/></svg>Editar arte</button>
         <button type="button" data-open-group="clean"><svg aria-hidden="true"><use href="img/icones.svg#image-minus"/></svg>Remover fundo</button>
         <button type="button" data-do="wearIt"><svg aria-hidden="true"><use href="img/icones.svg#shirt"/></svg>Na camiseta</button>
         <button type="button" class="icon" data-do="turn" data-needs="seen" title="Girar 90°" aria-label="Girar 90°"><svg aria-hidden="true"><use href="img/icones.svg#rotate-cw"/></svg></button>
@@ -210,6 +238,79 @@
         <button type="button" role="tab" id="tab-report" aria-controls="panel-report" data-panel="report">Análise</button>
       </div>
       <div class="panel" id="panel-props" role="tabpanel" aria-labelledby="tab-props" hidden>
+        <div id="obBox" hidden>
+          <h2 id="obName"></h2>
+          <button type="button" id="obFit" data-act="grow">Ampliar a tela para caber</button>
+          <section data-obfor="text">
+            <h3>Texto</h3>
+            <button type="button" data-act="type">Editar texto</button>
+            <button type="button" class="fontBtn" data-font></button>
+            <div class="row2"><label>Tamanho (pt)<input data-ob="size" inputmode="decimal" autocomplete="off"></label><label>Entrelinha (%)<input data-ob="leading" inputmode="decimal" autocomplete="off"></label></div>
+            <div class="flags">
+              <button type="button" class="icon" data-flip="bold" title="Negrito" aria-label="Negrito"><svg aria-hidden="true"><use href="img/icones.svg#bold"/></svg></button>
+              <button type="button" class="icon" data-flip="italic" title="Itálico" aria-label="Itálico"><svg aria-hidden="true"><use href="img/icones.svg#italic"/></svg></button>
+              <button type="button" class="icon" data-flip="caps" title="Tudo em maiúsculas" aria-label="Tudo em maiúsculas"><svg aria-hidden="true"><use href="img/icones.svg#case-upper"/></svg></button>
+              <button type="button" class="icon" data-pick="align:left" title="Alinhar à esquerda" aria-label="Alinhar à esquerda"><svg aria-hidden="true"><use href="img/icones.svg#text-align-start"/></svg></button>
+              <button type="button" class="icon" data-pick="align:center" title="Centralizar" aria-label="Centralizar"><svg aria-hidden="true"><use href="img/icones.svg#text-align-center"/></svg></button>
+              <button type="button" class="icon" data-pick="align:right" title="Alinhar à direita" aria-label="Alinhar à direita"><svg aria-hidden="true"><use href="img/icones.svg#text-align-end"/></svg></button>
+            </div>
+            <label>Espaço entre letras <output data-out="track"></output><input type="range" data-ob="track" data-unit="" min="-100" max="500" step="5"></label>
+            <label>Largura das letras <output data-out="stretch"></output><input type="range" data-ob="stretch" data-unit="%" min="40" max="250" step="1"></label>
+          </section>
+          <section data-obfor="shape">
+            <h3>Forma</h3>
+            <label>Tipo<select data-ob="kind" id="obKind"></select></label>
+            <div data-shapes="rect triangle polygon star burst arrow balloon ribbon"><label>Cantos arredondados <output data-out="round"></output><input type="range" data-ob="round" data-unit=" mm" min="0" max="60" step="0.5"></label></div>
+            <div data-shapes="polygon star burst"><label>Pontas <output data-out="sides"></output><input type="range" data-ob="sides" data-unit="" min="3" max="40" step="1"></label></div>
+            <div data-shapes="star burst ring"><label>Miolo <output data-out="depth"></output><input type="range" data-ob="depth" data-unit="%" min="10" max="95" step="1"></label></div>
+          </section>
+          <section data-obfor="image">
+            <h3>Imagem</h3>
+            <label class="check"><input type="checkbox" data-ob="cut"> Remover fundo liso</label>
+            <label class="check" title="Aparece só enquanto a arte está aberta"><input type="checkbox" data-ob="guide"> Só referência, não imprime</label>
+          </section>
+          <section>
+            <h3>Transformar</h3>
+            <div class="row3"><label>Largura (cm)<input data-ob="w" inputmode="decimal" autocomplete="off"></label><label>Altura (cm)<input data-ob="h" inputmode="decimal" autocomplete="off"></label><label>Giro (°)<input data-ob="rot" inputmode="decimal" autocomplete="off"></label></div>
+            <div class="row2">
+              <button type="button" data-act="midX">Centralizar na largura</button>
+              <button type="button" data-act="midY">Centralizar na altura</button>
+              <button type="button" data-flip="flipX">Espelhar</button>
+              <button type="button" data-flip="flipY">Virar</button>
+            </div>
+          </section>
+          <section data-obfor="text shape">
+            <h3>Preenchimento</h3>
+            <label>Tipo<select data-ob="fill"><option value="solid">uma cor</option><option value="gradient">degradê</option><option value="none">vazio, só contorno</option></select></label>
+            <div class="row2" data-when="fill:solid gradient"><label>Cor<input type="color" data-ob="color"></label><div data-when="fill:gradient"><label>Segunda cor<input type="color" data-ob="color2"></label></div></div>
+            <div data-when="fill:gradient"><label>Direção <output data-out="fillAngle"></output><input type="range" data-ob="fillAngle" data-unit="°" min="0" max="360" step="5"></label></div>
+          </section>
+          <section data-obfor="text shape">
+            <h3>Contorno</h3>
+            <label>Primeiro <output data-out="line"></output><input type="range" data-ob="line" data-unit=" mm" min="0" max="15" step="0.1"></label><label>Cor do primeiro<input type="color" data-ob="lineColor"></label>
+            <label>Segundo, por fora <output data-out="line2"></output><input type="range" data-ob="line2" data-unit=" mm" min="0" max="15" step="0.1"></label><label>Cor do segundo<input type="color" data-ob="lineColor2"></label>
+          </section>
+          <section>
+            <h3>Sombra</h3>
+            <label>Distância <output data-out="shadow"></output><input type="range" data-ob="shadow" data-unit=" mm" min="0" max="40" step="0.2"></label>
+            <div data-when="shadow">
+              <label>Tipo<select data-ob="shadowKind"><option value="flat">solta</option><option value="block">3D, em bloco</option></select></label>
+              <label>Direção <output data-out="shadowAngle"></output><input type="range" data-ob="shadowAngle" data-unit="°" min="-180" max="180" step="5"></label><label>Cor<input type="color" data-ob="shadowColor"></label>
+              <p class="hint">A sombra é sólida, sem semitransparência, para imprimir bem em DTF.</p>
+            </div>
+          </section>
+          <section>
+            <h3>Deformar</h3>
+            <label>Estilo<select data-ob="warp.style" id="warpStyle"><option value="none">nenhum</option></select></label>
+            <div data-when="warp"><label>Curva <output data-out="warp.bend"></output><input type="range" data-ob="warp.bend" data-unit="%" min="-100" max="100" step="1"></label><label>Distorção horizontal <output data-out="warp.h"></output><input type="range" data-ob="warp.h" data-unit="%" min="-100" max="100" step="1"></label><label>Distorção vertical <output data-out="warp.v"></output><input type="range" data-ob="warp.v" data-unit="%" min="-100" max="100" step="1"></label></div>
+          </section>
+          <section>
+            <h3>Mesclagem</h3>
+            <label>Opacidade <output data-out="opacity"></output><input type="range" data-ob="opacity" data-unit="%" min="1" max="100" step="1"></label>
+            <label>Modo<select data-ob="blend" id="blendMode"></select></label>
+            <label class="check" title="O objeto só aparece em cima do que já está pintado embaixo dele"><input type="checkbox" data-ob="clip"> Mostrar só dentro do que está embaixo</label>
+          </section>
+        </div>
         <p class="noArt">Clique em uma arte da folha para ver os ajustes dela aqui.</p>
         <div data-art>
           <h2 id="artName"></h2>
@@ -257,7 +358,7 @@
           <section>
             <h3>Ações rápidas</h3>
             <div class="row2">
-              <button id="retouchIt" type="button" data-needs="seen">Retocar arte</button>
+              <button id="retouchIt" type="button" data-needs="seen">Editar arte</button>
               <button id="wearIt" type="button">Ver na camiseta</button>
               <button id="inspect" type="button">Antes e depois</button>
               <button id="variant" type="button">Criar outra versão</button>
@@ -402,7 +503,15 @@
       <div class="panel" id="panel-layers" role="tabpanel" aria-labelledby="tab-layers" hidden>
         <p id="sampleNote" class="hint" hidden>Artes de exemplo. Elas saem quando você enviar a primeira arte sua.</p>
         <ul id="arts"></ul>
-        <div class="panelbar">
+        <ul id="inner" aria-label="Camadas da arte aberta"></ul>
+        <div class="panelbar inart">
+          <button type="button" class="icon" data-act="up" title="Subir camada" aria-label="Subir camada"><svg aria-hidden="true"><use href="img/icones.svg#arrow-up"/></svg></button>
+          <button type="button" class="icon" data-act="down" title="Descer camada" aria-label="Descer camada"><svg aria-hidden="true"><use href="img/icones.svg#arrow-down"/></svg></button>
+          <button type="button" class="icon" data-act="dup" title="Duplicar (Ctrl+J)" aria-label="Duplicar camada"><svg aria-hidden="true"><use href="img/icones.svg#copy"/></svg></button>
+          <button type="button" class="icon" data-act="place" title="Colocar imagem" aria-label="Colocar imagem"><svg aria-hidden="true"><use href="img/icones.svg#image-plus"/></svg></button>
+          <button type="button" class="icon" data-act="del" title="Excluir (Delete)" aria-label="Excluir camada"><svg aria-hidden="true"><use href="img/icones.svg#trash-2"/></svg></button>
+        </div>
+        <div class="panelbar onsheet">
           <button type="button" class="icon" data-open-group="edge" data-needs title="Contorno e brilho" aria-label="Contorno e brilho"><svg aria-hidden="true"><use href="img/icones.svg#sparkles"/></svg></button>
           <button type="button" class="icon" data-open-group="color" data-needs title="Cor e nitidez" aria-label="Cor e nitidez"><svg aria-hidden="true"><use href="img/icones.svg#contrast"/></svg></button>
           <button id="turn" type="button" class="icon" data-needs="seen" title="Girar 90°" aria-label="Girar 90°"><svg aria-hidden="true"><use href="img/icones.svg#rotate-cw"/></svg></button>
@@ -550,6 +659,42 @@
   </ul>
   <p id="outNote" role="status"></p>
 </dialog>
+<input id="placeFile" type="file" accept="image/png,image/jpeg,image/webp" multiple hidden>
+<button id="placeIt" type="button" hidden></button>
+<dialog id="blank" class="small" aria-labelledby="blankTitle">
+  <form method="dialog">
+    <div class="lensbar"><h2 id="blankTitle">Nova arte em branco</h2></div>
+    <div class="form">
+      <label>Nome<input id="blankName" autocomplete="off" maxlength="60"></label>
+      <label>Tamanho
+        <select id="blankSize"><option value="30x40">Frente adulto (30 × 40 cm)</option><option value="28x35">Frente ou costas (28 × 35 cm)</option><option value="20x28">Infantil (20 × 28 cm)</option><option value="10x10">Peito (10 × 10 cm)</option><option value="8x30">Manga (8 × 30 cm)</option><option value="21x29.7">A4 (21 × 29,7 cm)</option><option value="29.7x42">A3 (29,7 × 42 cm)</option><option value="">outra medida</option></select></label>
+      <div class="row2"><label>Largura (cm)<input id="blankW" inputmode="decimal" autocomplete="off"></label><label>Altura (cm)<input id="blankH" inputmode="decimal" autocomplete="off"></label></div>
+      <p id="blankNote" class="hint" role="status"></p>
+      <div class="row2"><button id="blankNo" type="button">Cancelar</button><button id="blankOk" type="submit" class="main">Criar</button></div>
+    </div>
+  </form>
+</dialog>
+<dialog id="growBox" class="small" aria-labelledby="growTitle">
+  <form method="dialog">
+    <div class="lensbar"><h2 id="growTitle">Tamanho da tela</h2></div>
+    <div class="form">
+      <p class="hint">Aumenta o espaço em volta, sem mudar o tamanho do que já está na arte. Para diminuir, use o Corte.</p>
+      <div class="row2"><label>Largura (cm)<input id="growW" inputmode="decimal" autocomplete="off"></label><label>Altura (cm)<input id="growH" inputmode="decimal" autocomplete="off"></label></div>
+      <p id="growNote" class="hint" role="status"></p>
+      <div class="row2"><button id="growNo" type="button">Cancelar</button><button id="growOk" type="submit" class="main">Ampliar</button></div>
+    </div>
+  </form>
+</dialog>
+<dialog id="fontPick" class="small tall" aria-labelledby="fontTitle">
+  <div class="lensbar"><h2 id="fontTitle">Fontes</h2><button id="fontClose" type="button">Fechar</button></div>
+  <div class="lensbar tight">
+    <button id="fontAdd" type="button">Enviar minha fonte</button>
+    <button id="fontLocal" type="button" hidden>Fontes do computador</button>
+    <input id="fontFile" type="file" accept=".ttf,.otf,.woff,.woff2" multiple hidden>
+    <p id="fontNote" class="hint" role="status"></p>
+  </div>
+  <div id="fontList"></div>
+</dialog>
 <dialog id="help" class="small" aria-labelledby="helpTitle">
   <div class="lensbar">
     <h2 id="helpTitle">Ajuda</h2>
@@ -563,7 +708,9 @@
     <details><summary>Qual resolução usar?</summary><p>300 DPI no tamanho final é o recomendado. Mudar só o número gravado no arquivo não melhora a imagem.</p></details>
     <details><summary>Por que evitar semitransparência?</summary><p>A impressora aplica tinta branca atrás da arte. Em sombras e degradês transparentes, esse branco pode aparecer. O halftone (retícula) usa pontos sólidos e evita isso.</p></details>
     <details><summary>Por que detalhes finos falham?</summary><p>Traços e pontos muito pequenos seguram pouco pó adesivo e podem soltar na prensa ou na lavagem.</p></details>
-    <p class="hint">Ícones: <a href="img/LICENSE-lucide.txt">Lucide</a>.</p>
+    <details><summary>Posso criar uma arte do zero?</summary><p>Sim. Em "Nova arte" você escolhe a medida e começa em branco. Depois é só escrever, desenhar formas, colocar imagens e pintar. Tudo continua editável em Camadas.</p></details>
+    <details><summary>Posso usar minhas fontes?</summary><p>Sim. Na lista de fontes, toque em "Enviar minha fonte". Ela fica guardada só neste navegador. Confira se a licença dela permite uso comercial.</p></details>
+    <p class="hint">Ícones: <a href="img/LICENSE-lucide.txt">Lucide</a>. Deformações: traduzidas do <a href="licenses/photocraft-MIT.txt">PhotoCraft</a>. Fontes: <a href="fonts/LICENCAS.txt">licenças</a>.</p>
   </div>
 </dialog>
 <script type="module" src="js/app.js"></script>

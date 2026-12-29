@@ -5,6 +5,11 @@
 
 const T = 128; // lado do bloco guardado para desfazer
 
+// Textos, formas e imagens são desenhados por quem tem a tela: { bounds(op), stamp(op, área) }.
+let painter = null;
+export const setPainter = (p) => (painter = p);
+const OBJECTS = ['text', 'shape', 'image'];
+
 const clamp = (v, lo, hi) => (v < lo ? lo : v > hi ? hi : v);
 
 /* ---------- seleções ---------- */
@@ -307,6 +312,22 @@ class Stroke {
     return sx >= 0 && sy >= 0 && sx < sel.w && sy < sel.h && this.mask[sy * sel.w + sx] === 1;
   }
 
+  /** Texto, forma ou imagem: troca o pedaço da arte onde o objeto cai. */
+  object() {
+    const { data, width, height } = this.img;
+    const b = painter.bounds(this.op);
+    const [x0, y0] = [clamp(b.x, 0, width), clamp(b.y, 0, height)];
+    const [x1, y1] = [clamp(b.x + b.w, 0, width), clamp(b.y + b.h, 0, height)];
+    const [w, h] = [x1 - x0, y1 - y0];
+    if (w <= 0 || h <= 0) return;
+    for (let ty = Math.floor(y0 / T); ty * T < y1; ty++) for (let tx = Math.floor(x0 / T); tx * T < x1; tx++) this.keep(tx, ty);
+    const part = new Uint8ClampedArray(w * h * 4);
+    for (let y = 0; y < h; y++) part.set(data.subarray(((y0 + y) * width + x0) * 4, ((y0 + y) * width + x1) * 4), y * w * 4);
+    const done = painter.stamp(this.op, { data: part, x: x0, y: y0, w, h });
+    for (let y = 0; y < h; y++) data.set(done.subarray(y * w * 4, (y + 1) * w * 4), ((y0 + y) * width + x0) * 4);
+    this.mark(x0, y0, x1, y1);
+  }
+
   /** Continua o traço até (x, y). A pressão da caneta muda o tamanho. */
   add(x, y, pressure = 1) {
     const { op } = this;
@@ -470,6 +491,7 @@ class Stroke {
     if (op.t === 'heal') this.heal();
     else if (op.t === 'fill' || op.t === 'clear') this.wash();
     else if (op.t === 'crop') this.crop();
+    else if (OBJECTS.includes(op.t)) this.object();
     else if (op.t === 'gauss' || op.t === 'motion' || op.t === 'zoom') this.filter();
     this.targets.clear();
     this.cover.clear();
@@ -742,6 +764,15 @@ class Stroke {
     });
     this.mark(bx, by, bx + w, by + h);
   }
+}
+
+/** O mesmo retoque, com tudo deslocado. Serve para quando a tela da arte cresce. */
+export function shifted(op, dx, dy) {
+  const next = { ...op };
+  if (op.pts) next.pts = op.pts.map((v, i) => (i % 3 === 0 ? v + dx : i % 3 === 1 ? v + dy : v));
+  if (op.sel) next.sel = { ...op.sel, x: op.sel.x + dx, y: op.sel.y + dy };
+  if ('x' in op) Object.assign(next, { x: op.x + dx, y: op.y + dy });
+  return next;
 }
 
 export const start = (img, op) => new Stroke(img, op);

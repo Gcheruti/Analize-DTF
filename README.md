@@ -23,6 +23,10 @@ Editor de folhas para impressão DTF que roda inteiro no navegador. As imagens n
 - `beta/js/retouch.js`: pincel, borracha, carimbo, recuperação, desfoques, corte e seleções, só sobre pixels e com testes.
 - `beta/js/artview.js`: a tela da arte aberta para retoque.
 - Cada retoque é guardado como instrução (`ops` em `beta/js/app.js`) e refeito sobre o original. Por isso dá para esconder ou apagar um sem perder os outros.
+- `beta/js/objects.js`: textos, formas e imagens dentro da arte. Também são itens de `ops`, então continuam editáveis. `objpanel.js` são os painéis deles.
+- `beta/js/fonts.js`: fontes livres em `beta/fonts/` (licenças em `LICENCAS.txt`) e as que a pessoa envia, guardadas só no navegador dela.
+- `beta/js/warp.js`: deformações. As curvas foram traduzidas do PhotoCraft (MIT, aviso em `beta/licenses/photocraft-MIT.txt`; não apagar).
+- `art.pad` é o espaço acrescentado em volta do original quando a tela da arte cresce.
 - A ordem é: fundo, cor vazada e cores; retoques; semitransparência, traços e contorno; retícula e acabamentos.
 
 ## Rodar

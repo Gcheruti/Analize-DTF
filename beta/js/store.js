@@ -31,3 +31,10 @@ const read = (name) => run(name, 'readonly', (s) => s.get('atual')).catch(() => 
 /** Na primeira vez, o beta começa com uma cópia da folha da versão atual. */
 export const loadProject = async () => (await read(NAME)) ?? (BETA ? await read('folha-dtf') : null);
 export const saveProject = (data) => run(NAME, 'readwrite', (s) => s.put(data, 'atual')).then(() => true, () => false);
+
+/** Fontes trazidas pela pessoa: uma lista de [nome, arquivo]. */
+export const loadFonts = async () => (await run(NAME, 'readonly', (s) => s.get('fontes')).catch(() => null)) ?? [];
+export const saveFont = async (name, data) => {
+  const list = [...(await loadFonts()).filter(([n]) => n !== name), [name, data]];
+  return run(NAME, 'readwrite', (s) => s.put(list, 'fontes')).then(() => true, () => false);
+};
