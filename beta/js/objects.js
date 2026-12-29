@@ -6,6 +6,7 @@
 // Nas formas e imagens, é o centro.
 
 import { cssFont } from './fonts.js';
+import { boxOfNodes, mapNode, segments } from './pen.js';
 import { STYLES, warper, warpPixels, warpedBox } from './warp.js';
 
 export { STYLES };
@@ -96,7 +97,11 @@ export function boxOf(op) {
   const map = warpOf(op);
   return map ? warpedBox(map, box) : box;
 }
-const edge = (op) => (op.t === 'image' ? 0 : op.line + op.line2);
+const isPath = (op) => op.t === 'shape' && op.kind === 'path';
+/** Traço aberto da caneta: a tinta é a própria linha, sem miolo. */
+const isOpen = (op) => isPath(op) && !op.closed;
+const half = (op) => (isOpen(op) ? op.thick / 2 : 0);
+const edge = (op) => (op.t === 'image' ? 0 : op.line + op.line2 + half(op));
 const cast = (op) => {
   const a = (op.shadowAngle * Math.PI) / 180;
   return [Math.cos(a) * op.shadow, Math.sin(a) * op.shadow];
@@ -136,7 +141,7 @@ export function scaled(op, kx, ky) {
   const even = kx === ky;
   const extra = even ? { line: op.line * kx, line2: op.line2 * kx, shadow: op.shadow * kx } : {};
   if (op.t === 'text') return { ...extra, size: op.size * ky, stretch: (op.stretch * kx) / ky };
-  return { ...extra, w: op.w * kx, h: op.h * ky, ...(even && op.round && { round: op.round * kx }) };
+  return { ...extra, w: op.w * kx, h: op.h * ky, ...(even && op.round && { round: op.round * kx }), ...(even && op.thick && { thick: op.thick * kx }) };
 }
 
 /** Tudo o que o objeto pode pintar, em pixels inteiros da arte. */
@@ -153,6 +158,110 @@ export function bounds(op) {
 
 /** Desloca o objeto, usado quando a tela da arte cresce. */
 export const moved = (op, dx, dy) => ({ ...op, x: op.x + dx, y: op.y + dy });
+
+/* ---------- caneta ---------- */
+
+const flips = (op) => [op.flipX ? -1 : 1, op.flipY ? -1 : 1];
+/** Pontos do desenho da caneta, nas medidas da arte. */
+export function nodesOf(op) {
+  const [fx, fy] = flips(op);
+  return op.nodes.map((n) => mapNode(n, (u, v) => toArt(op, (u - 0.5) * op.w * fx, (v - 0.5) * op.h * fy)));
+}
+/** O mesmo objeto com outros pontos. A caixa se ajusta ao desenho novo. */
+export function withNodes(op, nodes, closed = op.closed) {
+  const [fx, fy] = flips(op);
+  const local = nodes.map((n) => mapNode(n, (x, y) => toLocal(op, x, y)));
+  const b = boxOfNodes(local, closed);
+  const [w, h] = [Math.max(1, b.w), Math.max(1, b.h)];
+  const [cx, cy] = [b.x + b.w / 2, b.y + b.h / 2];
+  const [x, y] = toArt(op, cx, cy);
+  return { ...op, x, y, w, h, closed, nodes: local.map((n) => mapNode(n, (px, py) => [((px - cx) / w) * fx + 0.5, ((py - cy) / h) * fy + 0.5])) };
+}
+
+/* ---------- máscara: esconde partes do objeto sem apagar ---------- */
+// Tudo na máscara é fração da caixa do objeto, então ela acompanha quando ele muda de lugar e tamanho.
+// { strokes: [{ show, size, hard, pts: [u, v, …] }], sel, frame, invert, off }
+
+export const hasMask = (op) => Boolean(op.mask && !op.mask.off && (op.mask.sel || op.mask.strokes.length || op.mask.invert));
+export const emptyMask = () => ({ strokes: [], sel: null, frame: null, invert: false, off: false });
+/** Da arte para fração da caixa. */
+export function toUnit(op, x, y) {
+  const b = boxOf(op);
+  const [lx, ly] = toLocal(op, x, y);
+  return [(lx - b.x) / b.w, (ly - b.y) / b.h];
+}
+/** Máscara que deixa à vista só a seleção. */
+export function maskFrom(op, sel) {
+  const [o, x, y] = [toUnit(op, 0, 0), toUnit(op, 1, 0), toUnit(op, 0, 1)];
+  return { ...emptyMask(), sel, frame: [x[0] - o[0], x[1] - o[1], y[0] - o[0], y[1] - o[1], o[0], o[1]] };
+}
+
+const stencils = new WeakMap();
+function stencil(sel) {
+  let c = stencils.get(sel);
+  if (!c) {
+    c = newCanvas(sel.w, sel.h);
+    const g = c.getContext('2d');
+    g.beginPath();
+    for (let i = 0; i < sel.runs.length; i += 3) g.rect(sel.runs[i + 1], sel.runs[i], sel.runs[i + 2] - sel.runs[i + 1], 1);
+    g.fill();
+    stencils.set(sel, c);
+  }
+  return c;
+}
+
+/** Apaga de `layer` o que a máscara esconde. */
+function applyMask(layer, op, { x, y, k }) {
+  const { mask } = op;
+  const b = boxOf(op);
+  const canvas = newCanvas(layer.canvas.width, layer.canvas.height);
+  const g = canvas.getContext('2d');
+  if (!mask.sel) g.fillRect(0, 0, canvas.width, canvas.height);
+  g.setTransform(k, 0, 0, k, x, y);
+  g.translate(op.x, op.y);
+  g.rotate((op.rot * Math.PI) / 180);
+  g.translate(b.x, b.y);
+  if (mask.sel) {
+    g.save();
+    g.scale(b.w, b.h);
+    g.transform(...mask.frame);
+    g.drawImage(stencil(mask.sel), mask.sel.x, mask.sel.y);
+    g.restore();
+  }
+  g.lineCap = g.lineJoin = 'round';
+  for (const s of mask.strokes) {
+    g.globalCompositeOperation = s.show ? 'source-over' : 'destination-out';
+    const size = s.size * b.w;
+    const at = (i) => [s.pts[i] * b.w, s.pts[i + 1] * b.h];
+    if (s.hard >= 0.99) {
+      g.lineWidth = size;
+      g.beginPath();
+      g.moveTo(...at(0));
+      g.lineTo(at(0)[0] + 0.01, at(0)[1]);
+      for (let i = 2; i < s.pts.length; i += 2) g.lineTo(...at(i));
+      g.stroke();
+      continue;
+    }
+    const dab = (px, py) => {
+      const paint = g.createRadialGradient(px, py, (size / 2) * s.hard, px, py, size / 2);
+      paint.addColorStop(0, '#000');
+      paint.addColorStop(1, '#0000');
+      g.fillStyle = paint;
+      g.fillRect(px - size / 2, py - size / 2, size, size);
+    };
+    dab(...at(0));
+    for (let i = 2; i < s.pts.length; i += 2) {
+      const [[ax, ay], [bx, by]] = [at(i - 2), at(i)];
+      const steps = Math.ceil(Math.hypot(bx - ax, by - ay) / Math.max(0.5, size / 8));
+      for (let n = 1; n <= steps; n++) dab(ax + ((bx - ax) * n) / steps, ay + ((by - ay) * n) / steps);
+    }
+  }
+  layer.save();
+  layer.setTransform(1, 0, 0, 1, 0, 0);
+  layer.globalCompositeOperation = mask.invert ? 'destination-out' : 'destination-in';
+  layer.drawImage(canvas, 0, 0);
+  layer.restore();
+}
 
 /* ---------- formas ---------- */
 
@@ -195,7 +304,12 @@ function pathOf(op) {
     p.closePath();
   };
   const { kind } = op;
-  if (kind === 'ellipse') p.ellipse(0, 0, w / 2, h / 2, 0, 0, 2 * Math.PI);
+  if (kind === 'path') {
+    const list = segments(op.nodes, op.closed);
+    p.moveTo(X(op.nodes[0].x), Y(op.nodes[0].y));
+    for (const [a, b] of list) p.bezierCurveTo(X(a.ox), Y(a.oy), X(b.ix), Y(b.iy), X(b.x), Y(b.y));
+    if (op.closed) p.closePath();
+  } else if (kind === 'ellipse') p.ellipse(0, 0, w / 2, h / 2, 0, 0, 2 * Math.PI);
   else if (kind === 'triangle') poly([[0.5, 0], [1, 1], [0, 1]]);
   else if (kind === 'polygon') ring(op.sides ?? 6);
   else if (kind === 'star') ring(op.sides ?? 5, op.depth ?? 0.4);
@@ -269,13 +383,19 @@ function front(g, op, tint = null) {
     g.textAlign = 'left';
   }
   g.lineJoin = 'round';
+  const open = isOpen(op);
+  if (open) g.lineCap = 'round';
   for (const [width, color] of [[op.line2 && op.line + op.line2, op.lineColor2], [op.line, op.lineColor]]) {
     if (!width) continue;
-    g.lineWidth = 2 * width;
+    g.lineWidth = 2 * (width + half(op));
     g.strokeStyle = tint ?? color;
     each((...a) => (text ? g.strokeText(...a) : g.stroke(...a)));
   }
-  if (op.fill !== 'none') {
+  if (open) {
+    g.lineWidth = op.thick;
+    g.strokeStyle = tint ?? (op.fill === 'gradient' ? gradient(g, op, box) : op.color);
+    g.stroke(pathOf(op));
+  } else if (op.fill !== 'none') {
     const area = text ? { ...box, x: box.x / op.stretch, w: box.w / op.stretch } : box;
     g.fillStyle = tint ?? (op.fill === 'gradient' ? gradient(g, op, area) : op.color);
     each((...a) => (text ? g.fillText(...a) : g.fill(...a)));
@@ -291,7 +411,7 @@ const MAX_SPRITE = 12e6;
 const sprites = new Map(); // desenhos prontos dos objetos deformados
 /** Desenho achatado em pixels, com `k` pixels por unidade: usado quando há deformação ou recorte. */
 function sprite(op, k) {
-  const { x, y, rot, opacity, blend, clip, shadow, shadowAngle, shadowColor, shadowKind, ...look } = op;
+  const { x, y, rot, opacity, blend, clip, mask, guide, shadow, shadowAngle, shadowColor, shadowKind, ...look } = op;
   const box = flat(op).box;
   const map = warpOf(op);
   const m = edge(op) * Math.max(1, op.stretch ?? 1) + 2 / k;
@@ -327,7 +447,7 @@ function paint(g, op, k) {
   g.save();
   g.translate(op.x, op.y);
   g.rotate((op.rot * Math.PI) / 180);
-  const flatWay = !warpOf(op) && !(op.fill === 'none' && op.line && op.t !== 'image');
+  const flatWay = !warpOf(op) && !(op.fill === 'none' && op.line && op.t !== 'image' && !isOpen(op));
   // Girado, o desenho pronto é feito maior, para não perder nitidez.
   const made = flatWay && op.t !== 'image' ? null : sprite(op, op.rot % 90 ? k * 1.5 : k);
   const put = (canvas = made.canvas) => {
@@ -364,7 +484,7 @@ function paint(g, op, k) {
  * e cada unidade dela vale `k` pixels.
  */
 export function compose(g, op, { x, y, k }) {
-  const simple = op.opacity === 1 && op.blend === 'normal' && !op.clip;
+  const simple = op.opacity === 1 && op.blend === 'normal' && !op.clip && !hasMask(op);
   const { width, height } = g.canvas;
   const layer = simple ? null : newCanvas(width, height);
   const to = layer ? layer.getContext('2d') : g;
@@ -373,6 +493,7 @@ export function compose(g, op, { x, y, k }) {
   paint(to, op, k);
   to.restore();
   if (simple) return;
+  if (hasMask(op)) applyMask(to, op, { x, y, k });
   if (op.clip) {
     to.globalCompositeOperation = 'destination-in';
     to.drawImage(g.canvas, 0, 0);

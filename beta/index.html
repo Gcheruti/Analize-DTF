@@ -47,6 +47,16 @@
     <span class="now" title="Forma"><svg aria-hidden="true"><use href="img/icones.svg#shapes"/></svg></span>
     <label class="mini">Forma<select id="shapeKind"></select></label>
   </div>
+  <div data-for="pen" hidden>
+    <span class="now" title="Caneta"><svg aria-hidden="true"><use href="img/icones.svg#pen-tool"/></svg></span>
+    <span id="penHint" class="hint"></span>
+    <span class="obset" id="penDraw" hidden><button id="penDone" type="button" class="main">Concluir</button><button id="penClose" type="button">Fechar forma</button><button id="penBack" type="button">Tirar ponto</button></span>
+    <span class="obset" id="penEdit" hidden><button id="penSmooth" type="button">Canto ou curva</button><button id="penDrop" type="button">Apagar ponto</button></span>
+  </div>
+  <div data-for="mask" hidden>
+    <span class="now" title="Máscara"><svg aria-hidden="true"><use href="img/icones.svg#venetian-mask"/></svg></span>
+    <span class="seg"><button type="button" data-kind="hide">Esconder</button><button type="button" data-kind="show">Mostrar</button></span>
+  </div>
   <div data-for="move text shape" data-at="art" id="obBar" hidden>
     <span id="obHint" class="hint"></span>
     <span class="obset" data-obfor="text">
@@ -86,7 +96,7 @@
     <span class="now" title="Carimbo"><svg aria-hidden="true"><use href="img/icones.svg#stamp"/></svg></span>
     <button id="setSource" type="button" title="Ou use Alt e clique na arte">Definir origem</button>
   </div>
-  <div data-for="heal brush clone eraser focus tone" hidden>
+  <div data-for="heal brush clone eraser focus tone mask" hidden>
     <label class="mini">Tamanho<input id="brushSize" type="range" min="0" max="100" step="0.5"><input id="brushPx" class="px" inputmode="numeric" autocomplete="off" aria-label="Tamanho em pixels"> px</label>
     <label class="mini">Dureza<input id="brushHard" type="range" min="0" max="100"></label>
   </div>
@@ -101,6 +111,7 @@
     <button id="selClear" type="button">Apagar</button>
     <button id="selFill" type="button">Preencher</button>
     <button id="selCrop" type="button">Cortar</button>
+    <button id="selMask" type="button" title="Deixa à vista só esta parte do texto, forma ou imagem escolhido">Virar máscara</button>
     <button id="selInvert" type="button">Inverter</button>
     <button id="selNone" type="button">Desmarcar</button>
   </div>
@@ -148,6 +159,8 @@
     <button type="button" data-tool-pick="move" title="Mover, girar e redimensionar (V)"><svg aria-hidden="true"><use href="img/icones.svg#move"/></svg><span>Mover</span></button>
     <button type="button" data-tool-pick="text" title="Escrever na arte (T)"><svg aria-hidden="true"><use href="img/icones.svg#type"/></svg><span>Texto</span></button>
     <button type="button" data-tool-pick="shape" title="Desenhar formas: retângulo, estrela, coração, faixa e outras (U)"><svg aria-hidden="true"><use href="img/icones.svg#shapes"/></svg><span>Formas</span></button>
+    <button type="button" data-tool-pick="pen" title="Desenhar formas livres, com pontos e curvas (P)"><svg aria-hidden="true"><use href="img/icones.svg#pen-tool"/></svg><span>Caneta</span></button>
+    <button type="button" data-tool-pick="mask" data-needs="seen" title="Esconder partes do objeto escolhido, sem apagar (Q)"><svg aria-hidden="true"><use href="img/icones.svg#venetian-mask"/></svg><span>Máscara</span></button>
     <button type="button" data-do="placeIt" title="Colocar uma imagem dentro da arte aberta"><svg aria-hidden="true"><use href="img/icones.svg#image-plus"/></svg><span>Imagem</span></button>
     <button type="button" data-tool-pick="select" data-needs="seen" title="Selecionar parte da arte: retângulo, elipse, laço ou varinha (M, L, W)"><svg aria-hidden="true"><use href="img/icones.svg#lasso-select"/></svg><span>Seleção</span></button>
     <button type="button" data-tool-pick="crop" data-needs="seen" title="Cortar a arte (C)"><svg aria-hidden="true"><use href="img/icones.svg#crop"/></svg><span>Corte</span></button>
@@ -260,6 +273,8 @@
           <section data-obfor="shape">
             <h3>Forma</h3>
             <label>Tipo<select data-ob="kind" id="obKind"></select></label>
+            <div data-shapes="path path-open"><label class="check"><input type="checkbox" data-ob="closed"> Desenho fechado</label></div>
+            <div data-shapes="path-open"><label>Grossura do traço <output data-out="thick"></output><input type="range" data-ob="thick" data-unit=" mm" min="0.2" max="30" step="0.1"></label></div>
             <div data-shapes="rect triangle polygon star burst arrow balloon ribbon"><label>Cantos arredondados <output data-out="round"></output><input type="range" data-ob="round" data-unit=" mm" min="0" max="60" step="0.5"></label></div>
             <div data-shapes="polygon star burst"><label>Pontas <output data-out="sides"></output><input type="range" data-ob="sides" data-unit="" min="3" max="40" step="1"></label></div>
             <div data-shapes="star burst ring"><label>Miolo <output data-out="depth"></output><input type="range" data-ob="depth" data-unit="%" min="10" max="95" step="1"></label></div>
@@ -303,6 +318,16 @@
             <h3>Deformar</h3>
             <label>Estilo<select data-ob="warp.style" id="warpStyle"><option value="none">nenhum</option></select></label>
             <div data-when="warp"><label>Curva <output data-out="warp.bend"></output><input type="range" data-ob="warp.bend" data-unit="%" min="-100" max="100" step="1"></label><label>Distorção horizontal <output data-out="warp.h"></output><input type="range" data-ob="warp.h" data-unit="%" min="-100" max="100" step="1"></label><label>Distorção vertical <output data-out="warp.v"></output><input type="range" data-ob="warp.v" data-unit="%" min="-100" max="100" step="1"></label></div>
+          </section>
+          <section>
+            <h3>Máscara</h3>
+            <p class="hint">Esconde partes sem apagar. Pinte com o pincel da máscara, ou faça uma seleção e toque em "Virar máscara".</p>
+            <button type="button" id="maskNew" data-act="mask">Pintar máscara</button>
+            <div id="maskOn">
+              <label class="check"><input type="checkbox" data-ob="mask.invert"> Inverter</label>
+              <label class="check"><input type="checkbox" data-ob="mask.off"> Desligar por enquanto</label>
+              <div class="row2"><button type="button" data-act="mask">Pintar mais</button><button type="button" data-act="unmask">Tirar máscara</button></div>
+            </div>
           </section>
           <section>
             <h3>Mesclagem</h3>

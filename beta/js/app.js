@@ -449,6 +449,8 @@ function commit(change, label = 'Ajuste') {
 
 /** Anda no histórico: negativo desfaz, positivo refaz. */
 function travel(steps) {
+  if (steps === -1 && artView.undoPoint()) return;
+  artView.finishPen();
   artView.interrupt();
   settleLive();
   const [from, to] = steps < 0 ? [undo, redo] : [redo, undo];
@@ -510,6 +512,7 @@ function saveSoon() {
 // No celular, o navegador pode fechar a página assim que ela sai da tela.
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState !== 'hidden') return;
+  if (editing) artView.finishPen();
   settleLive();
   if (saveTimer) saveNow();
 });
@@ -1375,7 +1378,7 @@ let spaceDown = false;
 const panTool = () => tool === 'hand' || spaceDown;
 function setTool(name) {
   if (artView.ART_TOOLS.includes(name) && !editing) {
-    if (!selectedArt() && (name === 'text' || name === 'shape')) return newArt(name); // do zero
+    if (!selectedArt() && (name === 'text' || name === 'shape' || name === 'pen')) return newArt(name); // do zero
     if (!openArt()) return;
   }
   settleLive();
@@ -1451,6 +1454,7 @@ function settleOpen() {
 }
 function closeArt() {
   if (!editing) return;
+  artView.finishPen();
   artView.close();
   settleOpen();
   document.body.classList.remove('arting');
@@ -1720,7 +1724,11 @@ function act(what) {
     openPanel('props');
     if (PHONE) setTimeout(artView.reveal, 60); // o painel encolhe a área da arte
   }
-  else if (what === 'up' || what === 'down') moveLayer(what === 'up' ? 1 : -1);
+  else if (what === 'mask') setTool('mask');
+  else if (what === 'unmask') {
+    changeLive({ ...op, mask: null });
+    settleLive('Tirar máscara');
+  } else if (what === 'up' || what === 'down') moveLayer(what === 'up' ? 1 : -1);
   else if (what === 'grow') growToFit(op);
   else if (what === 'del') {
     forgetLive();
@@ -1909,7 +1917,7 @@ objPanel.init({
   shapeKind: (kind) => artView.setKind('shape', kind),
   pickRow: (id) => {
     if (!objects.isObject(ops.get(id))) return openGroup('edits');
-    if (!['move', 'text', 'shape'].includes(tool)) setTool('move');
+    if (!['move', 'text', 'shape', 'mask'].includes(tool)) setTool('move');
     if (openedArt().edits.includes(id)) choose(id);
   },
 });
@@ -2431,7 +2439,7 @@ initShell({
   arts: artView,
   hasObject: () => Boolean(chosen),
   duplicate: () => (chosen ? act('dup') : editing ? pill('Escolha antes o texto, a forma ou a imagem.') : $('dup').click()),
-  remove: () => (chosen ? act('del') : editing ? artView.clearSelection() : $('del').click()),
+  remove: () => (editing && artView.dropNode() ? null : chosen ? act('del') : editing ? artView.clearSelection() : $('del').click()),
   act,
   canvasSize: () => openGrow(),
   newArt: () => newArt(),

@@ -61,6 +61,10 @@ const MENUS = {
     chosen('Descer objeto', 'down', 'Ctrl+['),
     chosen('Excluir objeto', 'del', 'Delete'),
     LINE,
+    chosen('Pintar máscara', 'mask', 'Q'),
+    selected('Máscara pela seleção', () => api.arts.maskSelection()),
+    chosen('Tirar máscara', 'unmask'),
+    LINE,
     needsArt('Duplicar na folha', press('dup')),
     needsArt('Criar outra versão', press('variant')),
     needsArt(api.view().art?.hidden ? 'Mostrar camada' : 'Ocultar camada', api.toggleArt, 'Ctrl+,'),
@@ -315,6 +319,8 @@ const KEYS = [
   ['ctrl+]', () => api.act('up')],
   ['ctrl+[', () => api.act('down')],
   ['t', () => api.setTool('text')],
+  ['p', () => api.setTool('pen')],
+  ['q', () => api.setTool('mask')],
   ['u', () => api.setTool('shape')],
   ['ctrl+t', transform],
   ['ctrl+d', deselect],
@@ -353,7 +359,7 @@ const KEYS = [
   ['[', () => api.arts.nudgeSize(1 / 1.2)],
   [']', () => api.arts.nudgeSize(1.2)],
 ];
-const NEEDS_ART = new Set(['ctrl+j', 'ctrl+t', 'ctrl+d', 'ctrl+,', 'delete', 'backspace', 'i', 'ctrl+a', 'm', 'l', 'w', 'c', 'j', 'b', 's', 'e', 'g', 'r', 'o']);
+const NEEDS_ART = new Set(['ctrl+j', 'ctrl+t', 'ctrl+d', 'ctrl+,', 'delete', 'backspace', 'i', 'ctrl+a', 'm', 'l', 'w', 'c', 'j', 'b', 's', 'e', 'g', 'r', 'o', 'q']);
 
 function onKey(e) {
   if (e.defaultPrevented || document.querySelector('dialog[open]') || e.target.closest('textarea')) return;
@@ -371,7 +377,7 @@ function onKey(e) {
 }
 
 const HELP = [
-  ['V', 'Mover, girar e dimensionar'], ['T', 'Texto'], ['U', 'Formas'], ['Alt+N', 'Nova arte em branco'], ['M, L, W', 'Seleção, laço e varinha'], ['C', 'Corte'], ['J', 'Recuperação'], ['B', 'Pincel'], ['S', 'Carimbo (Alt e clique define a origem)'], ['E', 'Borracha'], ['G', 'Balde'], ['R', 'Desfoque, nitidez e borrar'], ['O', 'Clarear, escurecer e esponja'],
+  ['V', 'Mover, girar e dimensionar'], ['T', 'Texto'], ['U', 'Formas'], ['P', 'Caneta (Enter conclui, Esc cancela)'], ['Q', 'Máscara do objeto escolhido'], ['Alt+N', 'Nova arte em branco'], ['M, L, W', 'Seleção, laço e varinha'], ['C', 'Corte'], ['J', 'Recuperação'], ['B', 'Pincel'], ['S', 'Carimbo (Alt e clique define a origem)'], ['E', 'Borracha'], ['G', 'Balde'], ['R', 'Desfoque, nitidez e borrar'], ['O', 'Clarear, escurecer e esponja'],
   ['[ e ]', 'Tamanho do pincel'], ['X e D', 'Trocar e restaurar as cores'], ['Ctrl+D', 'Desmarcar'], ['I', 'Conta-gotas'], ['H ou espaço', 'Mão'], ['Z', 'Zoom (Alt afasta)'], ['Roda do mouse', 'Zoom no ponto'],
   ['Setas', 'Mover a arte 1 mm (Shift: 1 cm)'], ['Ctrl+T', 'Medidas da arte'], ['Ctrl+J', 'Duplicar'], ['Ctrl+] e Ctrl+[', 'Subir e descer o objeto'], ['Ctrl+,', 'Mostrar ou ocultar camada'],
   ['Ctrl+Z', 'Desfazer'], ['Ctrl+Shift+Z', 'Refazer'], ['Ctrl+0', 'Folha inteira'], ['Ctrl+1', 'Encaixar arte na tela'], ['F7', 'Mostrar ou esconder painéis'],

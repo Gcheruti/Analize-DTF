@@ -30,6 +30,7 @@ const FIELDS = {
   line: mm('line'),
   line2: mm('line2'),
   shadow: mm('shadow'),
+  thick: mm('thick'),
   round: mm('round'),
   'warp.bend': bent('bend'),
   'warp.h': bent('h'),
@@ -44,16 +45,16 @@ const NAMES = {
   size: 'Tamanho do texto', leading: 'Entrelinha', track: 'Espaço entre letras', stretch: 'Largura das letras', rot: 'Girar', w: 'Largura', h: 'Altura',
   opacity: 'Opacidade', blend: 'Mesclagem', clip: 'Mostrar só dentro', color: 'Cor', color2: 'Cor', fill: 'Preenchimento', fillAngle: 'Direção do degradê',
   line: 'Contorno', line2: 'Contorno', lineColor: 'Cor do contorno', lineColor2: 'Cor do contorno', font: 'Fonte', bold: 'Negrito', italic: 'Itálico', caps: 'Maiúsculas',
-  align: 'Alinhar texto', flipX: 'Espelhar', flipY: 'Virar', kind: 'Tipo de forma', cut: 'Fundo da imagem', guide: 'Referência', round: 'Cantos', sides: 'Pontas', depth: 'Miolo',
+  align: 'Alinhar texto', flipX: 'Espelhar', flipY: 'Virar', kind: 'Tipo de forma', cut: 'Fundo da imagem', guide: 'Referência', round: 'Cantos', sides: 'Pontas', depth: 'Miolo', thick: 'Grossura do traço', closed: 'Fechar desenho',
 };
-const nameOf = (key) => NAMES[key] ?? (key.startsWith('warp') ? 'Deformar' : 'Sombra');
+const nameOf = (key) => NAMES[key] ?? (key.startsWith('warp') ? 'Deformar' : key.startsWith('mask') ? 'Máscara' : 'Sombra');
 
 /** Muda uma propriedade do objeto escolhido, ainda sem ir para o histórico. */
 function put(key, value) {
   const op = host.chosen();
   if (!op) return;
   const field = FIELDS[key];
-  const change = field ? field[1](value, op, host.scale()) : key === 'warp.style' ? { warp: { ...op.warp, style: value } } : { [key]: value };
+  const change = key.startsWith('mask.') ? { mask: { ...op.mask, [key.slice(5)]: value } } : field ? field[1](value, op, host.scale()) : key === 'warp.style' ? { warp: { ...op.warp, style: value } } : { [key]: value };
   host.change(PIN.has(key) ? objects.pinned(op, change) : { ...op, ...change });
 }
 const settle = (key) => host.settle(nameOf(key));
@@ -69,7 +70,7 @@ function read(el) {
 
 /* ---------- mostrar o objeto escolhido ---------- */
 
-const titleOf = (op) => (op.t === 'text' ? op.text.trim().split('\n')[0] || 'Texto' : op.t === 'shape' ? objects.SHAPES[op.kind] : op.name || 'Imagem');
+const titleOf = (op) => (op.t === 'text' ? op.text.trim().split('\n')[0] || 'Texto' : op.t === 'shape' ? (objects.SHAPES[op.kind] ?? 'Desenho') : op.name || 'Imagem');
 
 export function sync() {
   const op = host.chosen();
@@ -79,14 +80,14 @@ export function sync() {
   $('obHint').hidden = Boolean(op);
   const tool = host.tool();
   $('obHint').textContent =
-    tool === 'text' ? 'Toque na arte onde quer escrever.' : tool === 'shape' ? 'Arraste na arte para desenhar a forma.' : 'Toque em um texto, forma ou imagem para mexer nele.';
+    tool === 'mask' ? 'Escolha antes um texto, forma ou imagem em Camadas.' : tool === 'text' ? 'Toque na arte onde quer escrever.' : tool === 'shape' ? 'Arraste na arte para desenhar a forma.' : 'Toque em um texto, forma ou imagem para mexer nele.';
   for (const el of all('[data-obfor]')) el.hidden = !op || !el.dataset.obfor.split(' ').includes(op.t);
   if (!op) return;
   $('obName').textContent = titleOf(op);
   $('obFit').hidden = !host.outside();
   for (const el of all('[data-ob]')) {
     const key = el.dataset.ob;
-    const value = FIELDS[key] ? FIELDS[key][0](op, s) : key === 'warp.style' ? op.warp.style : op[key];
+    const value = FIELDS[key] ? FIELDS[key][0](op, s) : key === 'warp.style' ? op.warp.style : key.startsWith('mask.') ? op.mask?.[key.slice(5)] : op[key];
     if (el.type === 'checkbox') el.checked = Boolean(value);
     else if (document.activeElement !== el || el.type === 'range') el.value = FIELDS[key] && el.type !== 'range' ? fmt(value) : (value ?? '');
   }
@@ -99,7 +100,12 @@ export function sync() {
     const [key, value] = b.dataset.pick.split(':');
     b.setAttribute('aria-pressed', op[key] === value);
   }
-  for (const el of all('[data-shapes]')) el.hidden = !el.dataset.shapes.split(' ').includes(op.kind);
+  // `path-open` é o desenho da caneta que não foi fechado.
+  const kind = op.kind === 'path' && !op.closed ? 'path-open' : op.kind;
+  for (const el of all('[data-shapes]')) el.hidden = !el.dataset.shapes.split(' ').includes(kind);
+  $('obKind').parentElement.hidden = op.kind === 'path';
+  $('maskOn').hidden = !op.mask;
+  $('maskNew').hidden = Boolean(op.mask);
   for (const el of all('[data-when]')) {
     const [key, values] = el.dataset.when.split(':');
     el.hidden = key === 'warp' ? op.warp.style === 'none' : values ? !values.split(' ').includes(op[key]) : !op[key];
@@ -159,7 +165,7 @@ export function drawInner(rows, base) {
         thumbs.set(r.id, ''); // imagem ainda abrindo
       }
     }
-    return row(r.id, titleOf(r.op), r.op.guide ? 'referência, não imprime' : objects.TYPES[r.op.t], r.on, thumbs.get(r.id));
+    return row(r.id, titleOf(r.op), r.op.guide ? 'referência, não imprime' : `${objects.TYPES[r.op.t]}${objects.hasMask(r.op) ? ', com máscara' : ''}`, r.on, thumbs.get(r.id));
   });
   for (const id of thumbs.keys()) if (!used.has(id)) thumbs.delete(id);
   $('inner').replaceChildren(...list.reverse(), row(null, 'Fundo', base.blank ? 'transparente' : 'imagem original', true, base.url));

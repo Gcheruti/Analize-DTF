@@ -3,6 +3,7 @@
 
 import * as pixels from './retouch.js';
 import * as objects from './objects.js';
+import * as pen from './pen.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('artCanvas');
@@ -16,7 +17,7 @@ export const LABELS = {
   gauss: 'Desfoque gaussiano', motion: 'Desfoque de movimento', zoom: 'Desfoque de zoom',
   ...objects.TYPES,
 };
-export const ART_TOOLS = ['text', 'shape', 'select', 'crop', 'heal', 'brush', 'clone', 'eraser', 'bucket', 'focus', 'tone'];
+export const ART_TOOLS = ['text', 'shape', 'pen', 'mask', 'select', 'crop', 'heal', 'brush', 'clone', 'eraser', 'bucket', 'focus', 'tone'];
 /** Ferramentas que mostram as alças do objeto escolhido. */
 const HANDLING = ['move', 'text', 'shape'];
 const STROKES = ['heal', 'brush', 'clone', 'eraser', 'focus', 'tone'];
@@ -39,10 +40,10 @@ let mouse = null;
 
 /** Opções de cada ferramenta. O tamanho nulo é escolhido conforme a arte. */
 const options = {
-  kind: { select: 'rect', focus: 'blur', tone: 'dodge', shape: 'rect' },
+  kind: { select: 'rect', focus: 'blur', tone: 'dodge', shape: 'rect', mask: 'hide' },
   mode: 'new',
-  size: { heal: null, brush: null, clone: null, eraser: null, focus: null, tone: null },
-  hard: { heal: 0.8, brush: 1, clone: 0.8, eraser: 1, focus: 0.4, tone: 0.2 },
+  size: { mask: null, heal: null, brush: null, clone: null, eraser: null, focus: null, tone: null },
+  hard: { mask: 1, heal: 0.8, brush: 1, clone: 0.8, eraser: 1, focus: 0.4, tone: 0.2 },
   opacity: { brush: 1, clone: 1, eraser: 1, bucket: 1, focus: 0.7, tone: 0.4 },
   tolerance: 32,
   contiguous: true,
@@ -164,7 +165,9 @@ function paint() {
   if (draft) drawDraft();
   if (HANDLING.includes(tool)) drawObject();
   if (tool === 'clone' && source) drawSource();
-  if (mouse && STROKES.includes(active()) && !placing) {
+  if (tool === 'pen') drawPen();
+  if (tool === 'mask' && host.chosen()) drawFrame(host.chosen());
+  if (mouse && [...STROKES, 'mask'].includes(active()) && !placing) {
     twoTone(() => {
       g.beginPath();
       g.arc(mouse.x, mouse.y, Math.max(1, (brushSize() * zoom) / 2), 0, 2 * Math.PI);
@@ -216,14 +219,19 @@ function drawObject() {
   }
   const op = host.chosen();
   if (!op) return;
+  drawFrame(op, true);
+}
+function drawFrame(op, grips = false) {
   const at = HANDLES.map(([u, v]) => toScreen(objects.spot(op, u, v)));
   const turn = turnHandle(op);
   const frame = () => {
     g.beginPath();
     for (const p of at.slice(0, 4)) g.lineTo(...p);
     g.closePath();
-    g.moveTo(...at[4]);
-    g.lineTo(...turn);
+    if (grips) {
+      g.moveTo(...at[4]);
+      g.lineTo(...turn);
+    }
     g.stroke();
   };
   g.strokeStyle = '#0008';
@@ -232,6 +240,7 @@ function drawObject() {
   g.strokeStyle = '#4a9cff';
   g.lineWidth = 1.5;
   frame();
+  if (!grips) return;
   g.fillStyle = '#fff';
   const r = phone() ? 6 : 4.5;
   for (const p of [...sideRoom(at) ? at : at.slice(0, 4), turn]) {
@@ -357,6 +366,221 @@ function drawShape(p) {
   };
   run.drop = () => host.forget();
   return run;
+}
+
+/* ---------- caneta ---------- */
+
+let path = null; // pontos do desenho em andamento, nas medidas da arte
+let nodeAt = null; // ponto escolhido no desenho pronto
+
+const penOp = () => {
+  const op = host.chosen();
+  return op?.kind === 'path' ? op : null;
+};
+const lineTo = (a, b) => g.bezierCurveTo(...toScreen([a.ox, a.oy]), ...toScreen([b.ix, b.iy]), ...toScreen([b.x, b.y]));
+const dot = (p, r, on, round = false) => {
+  g.beginPath();
+  if (round) g.arc(...p, r, 0, 2 * Math.PI);
+  else g.rect(p[0] - r, p[1] - r, 2 * r, 2 * r);
+  g.fillStyle = on ? '#4a9cff' : '#fff';
+  g.fill();
+  g.strokeStyle = on ? '#fff' : '#4a9cff';
+  g.stroke();
+};
+
+function drawPen() {
+  const op = !path && penOp();
+  const nodes = path ?? (op && objects.nodesOf(op));
+  if (!nodes?.length) return;
+  const on = path ? nodes.length - 1 : nodeAt;
+  twoTone(() => {
+    g.beginPath();
+    g.moveTo(...toScreen([nodes[0].x, nodes[0].y]));
+    for (const [a, b] of pen.segments(nodes, op?.closed)) lineTo(a, b);
+    g.stroke();
+  });
+  if (path && mouse && !drag) {
+    const q = toArt(mouse);
+    twoTone(() => {
+      g.beginPath();
+      g.moveTo(...toScreen([nodes[on].x, nodes[on].y]));
+      lineTo(nodes[on], pen.corner(q.x, q.y));
+      g.stroke();
+    }, [4, 4]);
+  }
+  const r = phone() ? 6 : 4.5;
+  g.lineWidth = 1.5;
+  const n = nodes[on];
+  if (n && !pen.isCorner(n)) {
+    const [c, i, o] = [[n.x, n.y], [n.ix, n.iy], [n.ox, n.oy]].map(toScreen);
+    twoTone(() => {
+      g.beginPath();
+      g.moveTo(...i);
+      g.lineTo(...c);
+      g.lineTo(...o);
+      g.stroke();
+    });
+    g.lineWidth = 1.5;
+    dot(i, r - 0.5, false, true);
+    dot(o, r - 0.5, false, true);
+  }
+  nodes.forEach((m, k) => dot(toScreen([m.x, m.y]), r, k === on, path && k === 0 && nodes.length > 1));
+}
+
+/** Termina o desenho em andamento. Menos de dois pontos não forma nada. */
+export function finishPen(closed = false) {
+  const nodes = path;
+  path = null;
+  syncPen();
+  if (!nodes || nodes.length < 2) return draw();
+  const thick = Math.max(2, Math.round(Math.min(art.width, art.height) / 70));
+  const seed = objects.make({ t: 'shape', kind: 'path', x: 0, y: 0, w: 1, h: 1, thick, color: colors.front });
+  host.create(objects.withNodes(seed, nodes, closed));
+  host.settle('Caneta');
+  nodeAt = null;
+}
+export function cancelPen() {
+  path = null;
+  syncPen();
+  draw();
+}
+/** Desfazer durante o desenho tira só o último ponto. Devolve se havia desenho. */
+export function undoPoint() {
+  if (!path) return false;
+  path.pop();
+  if (!path.length) path = null;
+  syncPen();
+  draw();
+  return true;
+}
+/** Apaga o ponto escolhido. Devolve false se não havia um. */
+export function dropNode() {
+  if (undoPoint()) return true;
+  const op = tool === 'pen' && penOp();
+  if (!op || nodeAt === null) return false;
+  if (op.nodes.length <= 2) return false;
+  host.change(objects.withNodes(op, objects.nodesOf(op).filter((_, i) => i !== nodeAt)));
+  nodeAt = null;
+  host.settle('Apagar ponto');
+  syncPen();
+  return true;
+}
+function smoothNode() {
+  const op = penOp();
+  if (!op || nodeAt === null) return;
+  host.change(objects.withNodes(op, pen.toggleSmooth(objects.nodesOf(op), nodeAt, op.closed)));
+  host.settle('Canto ou curva');
+}
+export function syncPen() {
+  const op = !path && penOp();
+  if (!op || nodeAt >= op.nodes.length) nodeAt = null;
+  $('penDraw').hidden = !path;
+  $('penEdit').hidden = !op || nodeAt === null;
+  $('penHint').hidden = Boolean(path) || nodeAt !== null;
+  $('penHint').textContent = op ? 'Toque em um ponto para mexer nele, na linha para criar outro, ou fora para desenhar de novo.' : 'Toque para cantos vivos. Toque e arraste para curvas.';
+}
+
+function startPen(p, e) {
+  const reach = e.pointerType === 'mouse' ? 9 : 22;
+  const near = (x, y) => Math.hypot(...toScreen([x, y]).map((v, i) => v - [p.x, p.y][i])) <= reach;
+  const at = toArt(p);
+  if (!path && penOp()) {
+    const op = penOp();
+    const nodes = objects.nodesOf(op);
+    const n = nodes[nodeAt];
+    let part = null;
+    if (n && !pen.isCorner(n)) part = near(n.ox, n.oy) ? 'o' : near(n.ix, n.iy) ? 'i' : null;
+    if (!part) {
+      const i = nodes.findIndex((m) => near(m.x, m.y));
+      const spot = i < 0 && pen.nearest(nodes, op.closed, at.x, at.y);
+      if (i >= 0) nodeAt = i;
+      else if (spot && spot.d * zoom <= reach) {
+        nodeAt = spot.i + 1;
+        host.change(objects.withNodes(op, pen.insert(nodes, spot.i, spot.t)));
+        host.settle('Novo ponto');
+        syncPen();
+        return null;
+      } else {
+        nodeAt = null;
+        host.choose(null);
+      }
+    }
+    syncPen();
+    draw();
+    if (nodeAt !== null) {
+      const from = nodes[nodeAt];
+      return follow((to, ev) => {
+        const q = toArt(to);
+        const moved = { ...from };
+        if (!part) for (const [x, y] of [['x', 'y'], ['ix', 'iy'], ['ox', 'oy']]) [moved[x], moved[y]] = [from[x] + q.x - from.x, from[y] + q.y - from.y];
+        else {
+          const other = part === 'o' ? 'i' : 'o';
+          [moved[`${part}x`], moved[`${part}y`]] = [q.x, q.y];
+          // As duas alças andam juntas; com Alt, só a puxada.
+          if (!ev.altKey) [moved[`${other}x`], moved[`${other}y`]] = [2 * from.x - q.x, 2 * from.y - q.y];
+        }
+        host.change(objects.withNodes(op, nodes.map((m, i) => (i === nodeAt ? moved : m))));
+      }, 'Mexer no ponto');
+    }
+  }
+  if (path?.length > 1 && near(path[0].x, path[0].y)) {
+    finishPen(true);
+    return null;
+  }
+  if (!path) host.choose(null);
+  let { x, y } = at;
+  const last = path?.at(-1);
+  if (last && e.shiftKey) {
+    // Shift: só em ângulos de 45 graus.
+    const a = (Math.round(Math.atan2(y - last.y, x - last.x) / (Math.PI / 4)) * Math.PI) / 4;
+    const d = Math.hypot(x - last.x, y - last.y);
+    [x, y] = [last.x + Math.cos(a) * d, last.y + Math.sin(a) * d];
+  }
+  (path ??= []).push(pen.corner(x, y));
+  const count = path.length;
+  syncPen();
+  draw();
+  const pull = (to) => {
+    if (Math.hypot(to.x - p.x, to.y - p.y) < 5 || path?.length !== count) return;
+    const q = toArt(to);
+    path[count - 1] = { x, y, ox: q.x, oy: q.y, ix: 2 * x - q.x, iy: 2 * y - q.y };
+    draw();
+  };
+  pull.drop = undoPoint; // virou zoom com dois dedos
+  return pull;
+}
+
+/* ---------- pincel da máscara ---------- */
+
+function startMask(p) {
+  const op = host.chosen();
+  if (!op) {
+    host.say('Escolha antes, com a ferramenta Mover, o objeto que vai ganhar a máscara.');
+    return null;
+  }
+  const mask = op.mask ?? objects.emptyMask(); // invertida, esconder na tela é marcar na máscara
+  const pts = [];
+  const box = objects.boxOf(op);
+  const stroke = { show: (options.kind.mask === 'show') !== mask.invert, size: brushSize() / box.w, hard: options.hard.mask };
+  const run = (to) => {
+    const q = toArt(to);
+    pts.push(...objects.toUnit(op, q.x, q.y).map((v) => Math.round(v * 1e5) / 1e5));
+    host.change({ ...op, mask: { ...mask, off: false, strokes: [...mask.strokes, { ...stroke, pts: pts.slice() }] } });
+  };
+  run.end = () => host.settle(options.kind.mask === 'show' ? 'Mostrar com a máscara' : 'Esconder com a máscara');
+  run.drop = () => host.forget();
+  run(p);
+  return run;
+}
+/** Deixa à vista só a parte selecionada do objeto escolhido. */
+export function maskSelection() {
+  const op = host.chosen();
+  if (!op) return host.say('Escolha antes, com a ferramenta Mover, o objeto que vai ganhar a máscara.');
+  if (!sel) return host.say('Selecione antes a parte que deve continuar aparecendo.');
+  const { x, y, w, h, runs } = sel;
+  host.change({ ...op, mask: objects.maskFrom(op, { x, y, w, h, runs }) });
+  setSelection(null);
+  host.settle('Máscara da seleção');
 }
 
 function drawTrail() {
@@ -692,7 +916,9 @@ canvas.addEventListener('pointerdown', (e) => {
         };
       }
     }
-  } else if (now === 'zoom') setZoom(e.altKey ? zoom / 1.6 : zoom * 1.6, p.x, p.y);
+  } else if (now === 'pen') drag = startPen(p, e);
+  else if (now === 'mask') drag = startMask(p);
+  else if (now === 'zoom') setZoom(e.altKey ? zoom / 1.6 : zoom * 1.6, p.x, p.y);
   else if (now === 'pick' || (now === 'brush' && e.altKey)) pick(at);
   else if (now === 'clone' && (e.altKey || placing)) {
     source = at;
@@ -801,7 +1027,7 @@ const fromSize = (s) => 100 * (s / 1000) ** (1 / 2.2);
 
 export function syncOptions() {
   if (!art) return;
-  if (STROKES.includes(tool)) {
+  if (STROKES.includes(tool) || tool === 'mask') {
     $('brushSize').value = fromSize(brushSize());
     if (document.activeElement !== $('brushPx')) $('brushPx').value = brushSize();
     $('brushHard').value = options.hard[tool] * 100;
@@ -822,6 +1048,7 @@ export function syncOptions() {
   $('shapeKind').value = options.kind.shape;
   $('cropRatio').value = options.ratio;
   setPlacing(placing);
+  syncPen();
   $('frontColor').value = colors.front;
   $('backColor').value = colors.back;
 }
@@ -847,7 +1074,7 @@ export function resetColors() {
   syncOptions();
 }
 export function nudgeSize(k) {
-  if (!art || !STROKES.includes(tool)) return;
+  if (!art || !(STROKES.includes(tool) || tool === 'mask')) return;
   const now = brushSize();
   options.size[tool] = Math.max(1, Math.min(1000, k > 1 ? Math.max(now + 1, Math.round(now * k)) : Math.min(now - 1, Math.round(now * k))));
   syncOptions();
@@ -862,7 +1089,8 @@ export const kindOf = (group) => options.kind[group];
 
 export function setTool(name) {
   cancelStroke();
-  draft = null;
+  if (name !== tool) finishPen();
+  draft = nodeAt = null;
   tool = name;
   placing = false;
   if (!art) return;
@@ -882,7 +1110,7 @@ export function open(given) {
   const same = art && art.id === given.id && art.width === given.width && art.height === given.height;
   art = given;
   if (same) return draw();
-  Object.assign(options.size, { heal: null, brush: null, clone: null, eraser: null, focus: null, tone: null });
+  Object.assign(options.size, { mask: null, heal: null, brush: null, clone: null, eraser: null, focus: null, tone: null });
   source = offset = null;
   setSelection(null);
   fit();
@@ -933,6 +1161,12 @@ export function init(given) {
   });
   $('setSource').addEventListener('click', () => setPlacing(!placing));
   $('swapColors').addEventListener('click', swapColors);
+  $('penDone').addEventListener('click', () => finishPen());
+  $('penClose').addEventListener('click', () => finishPen(true));
+  $('penBack').addEventListener('click', undoPoint);
+  $('penSmooth').addEventListener('click', smoothNode);
+  $('penDrop').addEventListener('click', dropNode);
+  $('selMask').addEventListener('click', maskSelection);
   $('cropGo').addEventListener('click', applyCrop);
   $('selClear').addEventListener('click', clearSelection);
   $('selFill').addEventListener('click', fillSelection);
@@ -943,7 +1177,9 @@ export function init(given) {
     if (!art) return;
     const arrow = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
     const op = HANDLING.includes(tool) && host.chosen();
-    if (arrow && op) {
+    if (path && e.key === 'Enter') finishPen();
+    else if (path && e.key === 'Escape') cancelPen();
+    else if (arrow && op) {
       const by = (e.shiftKey ? 10 : 1) * Math.max(1, Math.round(1 / zoom));
       host.change({ ...op, x: op.x + arrow[0] * by, y: op.y + arrow[1] * by });
       host.settle('Mover');

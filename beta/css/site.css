@@ -181,7 +181,7 @@ main { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; min-heigh
 #artCanvas[data-tool='hand'] { cursor: grab; }
 #artCanvas[data-tool='hand']:active { cursor: grabbing; }
 #artCanvas[data-tool='zoom'] { cursor: zoom-in; }
-#artCanvas:is([data-tool='brush'], [data-tool='eraser'], [data-tool='heal'], [data-tool='focus'], [data-tool='tone']) { cursor: none; }
+#artCanvas:is([data-tool='mask'], [data-tool='brush'], [data-tool='eraser'], [data-tool='heal'], [data-tool='focus'], [data-tool='tone']) { cursor: none; }
 #blurBox { position: absolute; right: 14px; top: 32px; z-index: 6; display: grid; gap: 6px; width: 250px; padding: 12px; border: 1px solid #5a5a5a; border-radius: 6px; background: #303030; box-shadow: 0 8px 22px #0009; }
 #blurBox output { color: var(--ink); }
 .film { flex: none; width: calc(var(--fit, 100%) * var(--zoom, 1) + 56px); margin: auto; padding: 28px 28px 64px; }
